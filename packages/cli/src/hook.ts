@@ -50,8 +50,16 @@ export interface HookTestResult {
 const DEFAULT_PROMPT =
   "How do I validate memory entries and refresh the index before npm publish?";
 
+/**
+ * Issue #15: point at the BUNDLED hook (apps/hook/dist/loadout-hook.mjs), not
+ * the dependency-having source (apps/hook/loadout-hook.mjs) — this is the same
+ * artifact `doctor`'s hook-drift check compares against the live copy under
+ * `~/.claude/loadout-hook/` (see doctor.ts `hookSource`), and the one actually
+ * deployed. Running `hook test` against the un-bundled source would exercise
+ * a different file than the one that ships.
+ */
 export function defaultHookPath(repoRoot: string = process.cwd()): string {
-  return resolve(repoRoot, "apps", "hook", "loadout-hook.mjs");
+  return resolve(repoRoot, "apps", "hook", "dist", "loadout-hook.mjs");
 }
 
 /**
@@ -734,7 +742,22 @@ export function runPostWrite(opts: PostWriteOptions = {}): PostWriteResult {
           storeDir = dirname(normalizeHookPath(parsed.source, projectRoot));
         }
       } catch {
-        // ignore corrupt index when probing source; if storeDir wasn't passed we can't match
+        // #16c: the primary index is corrupt JSON (e.g. a crash mid-write) —
+        // fall back to `<indexPath>.bak` (the refresh compensator's backup)
+        // before giving up on probing `source`, so a post-write right after
+        // such a crash still matches the store instead of silently no-op'ing.
+        try {
+          const bakPath = `${indexPath}.bak`;
+          if (existsSync(bakPath)) {
+            const rawBak = readFileSync(bakPath, "utf-8");
+            const parsedBak = JSON.parse(rawBak) as LoadoutIndex;
+            if (parsedBak && typeof parsedBak.source === "string" && parsedBak.source.trim()) {
+              storeDir = dirname(normalizeHookPath(parsedBak.source, projectRoot));
+            }
+          }
+        } catch {
+          // .bak is also missing/corrupt — give up on probing source.
+        }
       }
     }
   }

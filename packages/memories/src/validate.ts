@@ -51,8 +51,11 @@ function resolveStoreLimitOptIn(
   let maxLines: number | undefined;
   let maxBytes: number | undefined;
 
-  const { frontmatter } = parseFrontmatter(rawMemory);
-  const meta = frontmatter?.metadata;
+  // #14: use the always-present `metadata` field (not `frontmatter?.metadata`)
+  // so MEMORY.md/sub-index frontmatter holding ONLY opt-in keys — no `name:`
+  // or `id:` — still opts in (parseFrontmatter returns `frontmatter: null`
+  // in that case, which would otherwise silently drop these keys).
+  const { metadata: meta } = parseFrontmatter(rawMemory);
   if (meta) {
     if (meta.enforce_limits === true || meta.enforce_limits === "true") {
       optedIn = true;
