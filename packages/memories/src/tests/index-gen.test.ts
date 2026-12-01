@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { matchLoadout } from "@mcptoolshop/ai-loadout";
 import { analyzeMemoryMd } from "../analyze.js";
-import { generateIndex, hasExplicitId, hasExplicitPriority } from "../index-gen.js";
+import { generateIndex, hasExplicitId, hasExplicitPriority, resolveStoreIdSource } from "../index-gen.js";
 import { validateMemory, validateMemoryIndex } from "../validate.js";
 import { syncSummaries, placeOrMoveEntry, resolveTargetIndexFile } from "../sync.js";
 
@@ -866,6 +866,166 @@ describe("sub-index expansion, frontmatter summary authority, and keyword extrac
 
       assert.equal(globalDefault.entries[0].id, "omen-45l-5080-rig");
       assert.equal(projectDefault.entries[0].id, "omen-45l-gaming-desktop");
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("auto-detects a project/sub-indexed store (MEMORY.md linking index-*.md) and defaults idSource to 'name', matching projectMode: true (#18)", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "loadout-issue18-autoname-"));
+    try {
+      writeFileSync(
+        join(tmp, "user_profile.md"),
+        [
+          "---",
+          "name: Ada User Profile",
+          "description: User profile and preferences",
+          "---",
+          "# User Profile",
+          "",
+        ].join("\n"),
+        "utf-8",
+      );
+      // MEMORY.md links an index-*.md sub-index — the #18 signal of a project store.
+      writeFileSync(
+        join(tmp, "index-projects.md"),
+        "# Projects\n- [Ada](user_profile.md) — User profile\n",
+        "utf-8",
+      );
+      const memPath = join(tmp, "MEMORY.md");
+      writeFileSync(
+        memPath,
+        "# Memory\n- [Projects](index-projects.md) — Projects sub-index\n",
+        "utf-8",
+      );
+
+      // resolveStoreIdSource auto-detects "name" with no explicit override and no projectMode.
+      assert.equal(resolveStoreIdSource(memPath), "name");
+      assert.equal(resolveStoreIdSource(memPath, { projectMode: false }), "name");
+      // Explicit projectMode: true is unaffected (same result via its own default path).
+      assert.equal(resolveStoreIdSource(memPath, { projectMode: true }), "name");
+
+      const analysis = analyzeMemoryMd(memPath);
+      const adaPath = "user_profile.md";
+
+      // generateIndex's default (no options at all) now matches what projectMode: true produces.
+      const defaultIndex = generateIndex(analysis);
+      const projectIndex = generateIndex(analysis, { projectMode: true });
+      assert.equal(defaultIndex.entries.find((e) => e.path === adaPath)?.id, "ada-user-profile");
+      assert.equal(projectIndex.entries.find((e) => e.path === adaPath)?.id, "ada-user-profile");
+
+      // validateMemory's internal id resolution (surfaced via STALE_INDEX_SUMMARY's entryId)
+      // also uses the auto-detected "name" id, not "title".
+      writeFileSync(
+        join(tmp, "index-projects.md"),
+        "# Projects\n- [Ada](user_profile.md) — Stale bullet text that no longer matches frontmatter\n",
+        "utf-8",
+      );
+      const staleAnalysis = analyzeMemoryMd(memPath);
+      const issues = validateMemory(staleAnalysis);
+      const stale = issues.find((i) => i.code === "STALE_INDEX_SUMMARY");
+      assert.ok(stale, "expected STALE_INDEX_SUMMARY warning");
+      assert.equal(stale.entryId, "ada-user-profile");
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("explicit --id-source, .loadout.json idSource, and MEMORY.md frontmatter id_source all override the index-*.md auto-detection back to 'title' (#18)", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "loadout-issue18-override-"));
+    try {
+      writeFileSync(
+        join(tmp, "user_profile.md"),
+        [
+          "---",
+          "name: Ada User Profile",
+          "description: User profile and preferences",
+          "---",
+          "# User Profile",
+          "",
+        ].join("\n"),
+        "utf-8",
+      );
+      writeFileSync(
+        join(tmp, "index-projects.md"),
+        "# Projects\n- [Ada](user_profile.md) — User profile\n",
+        "utf-8",
+      );
+      const memPath = join(tmp, "MEMORY.md");
+      writeFileSync(
+        memPath,
+        "# Memory\n- [Projects](index-projects.md) — Projects sub-index\n",
+        "utf-8",
+      );
+      const analysis = analyzeMemoryMd(memPath);
+      const adaPath = "user_profile.md";
+
+      // 1. Explicit --id-source title (opts.idSource) wins over auto-detection.
+      assert.equal(resolveStoreIdSource(memPath, { idSource: "title" }), "title");
+      assert.equal(
+        generateIndex(analysis, { idSource: "title" }).entries.find((e) => e.path === adaPath)?.id,
+        "ada",
+      );
+
+      // 2. .loadout.json idSource: "title" wins over auto-detection.
+      writeFileSync(join(tmp, ".loadout.json"), JSON.stringify({ idSource: "title" }), "utf-8");
+      assert.equal(resolveStoreIdSource(memPath), "title");
+      assert.equal(
+        generateIndex(analysis).entries.find((e) => e.path === adaPath)?.id,
+        "ada",
+      );
+      rmSync(join(tmp, ".loadout.json"));
+
+      // 3. MEMORY.md frontmatter metadata.id_source: title wins over auto-detection.
+      writeFileSync(
+        memPath,
+        [
+          "---",
+          "metadata:",
+          "  id_source: title",
+          "---",
+          "# Memory",
+          "- [Projects](index-projects.md) — Projects sub-index",
+          "",
+        ].join("\n"),
+        "utf-8",
+      );
+      const fmAnalysis = analyzeMemoryMd(memPath);
+      assert.equal(resolveStoreIdSource(memPath), "title");
+      assert.equal(
+        generateIndex(fmAnalysis).entries.find((e) => e.path === adaPath)?.id,
+        "ada",
+      );
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("a plain flat global store with no index-*.md links still defaults idSource to 'title' (#18 regression guard)", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "loadout-issue18-flat-"));
+    try {
+      writeFileSync(
+        join(tmp, "user_profile.md"),
+        [
+          "---",
+          "name: Ada User Profile",
+          "description: User profile and preferences",
+          "---",
+          "# User Profile",
+          "",
+        ].join("\n"),
+        "utf-8",
+      );
+      const memPath = join(tmp, "MEMORY.md");
+      writeFileSync(
+        memPath,
+        "# Memory\n- [Ada](user_profile.md) — User profile\n",
+        "utf-8",
+      );
+
+      assert.equal(resolveStoreIdSource(memPath), "title");
+      const analysis = analyzeMemoryMd(memPath);
+      assert.equal(generateIndex(analysis).entries[0].id, "ada");
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }

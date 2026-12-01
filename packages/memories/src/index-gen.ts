@@ -13,6 +13,7 @@ import { DEFAULT_TRIGGERS } from "@mcptoolshop/ai-loadout";
 import type { IdSource, MemoryAnalysis, MemoryIndex, MemoryRef } from "./types.js";
 import { extractKeywords, detectSubindex } from "./analyze.js";
 import { resolveRefPath } from "./paths.js";
+import { parseMemoryMd } from "./parser.js";
 
 /**
  * Extract clean `[a-z0-9]{3,}` keywords from a reference title and optional file path.
@@ -156,6 +157,23 @@ function normalizeIdSource(val: unknown): IdSource | undefined {
   return undefined;
 }
 
+/**
+ * Does `rawMemory` (the raw MEMORY.md text) link at least one `index-*.md`
+ * sub-index — via either a Markdown link (`[Title](index-foo.md)`) or an
+ * arrow reference (`Name — desc → \`index-foo.md\``)? Reuses `parseMemoryMd`'s
+ * own ref-extraction (the same conventions `analyzeMemoryMd`/`detectSubindex`
+ * use to spot sub-indexes) so detection matches exactly what the store's
+ * real analysis sees (#18).
+ */
+function linksNamedSubindex(rawMemory: string): boolean {
+  try {
+    const { refs } = parseMemoryMd(rawMemory);
+    return refs.some((ref) => /^index-.+\.md$/i.test(basename(ref.path)));
+  } catch {
+    return false;
+  }
+}
+
 function parseRawMemoryIdSource(rawMemory: string): IdSource | undefined {
   const normalized = rawMemory.startsWith("\ufeff") ? rawMemory.slice(1) : rawMemory;
   const lines = normalized.split("\n");
@@ -177,11 +195,16 @@ function parseRawMemoryIdSource(rawMemory: string): IdSource | undefined {
 }
 
 /**
- * Resolve the effective `idSource` (`"title"` or `"name"`) for a memory store (#19):
+ * Resolve the effective `idSource` (`"title"` or `"name"`) for a memory store (#19, #18):
  * 1. Explicit CLI/caller `opts.idSource` (`--id-source title|name`) wins over the store setting.
  * 2. Per-store setting in `<store>/.loadout.json` (`idSource` / `id_source`) or `MEMORY.md`
  *    frontmatter (`metadata.id_source` / `metadata.idSource` / `idSource` / `id_source`).
- * 3. Default: `"name"` in project mode (`opts.projectMode`), `"title"` otherwise (global / `--dest`).
+ * 3. Auto-detect (#18): when `opts.projectMode` is not explicitly `true` and MEMORY.md links
+ *    at least one `index-*.md` sub-index, treat the store as project/sub-indexed and resolve
+ *    `"name"` — matching what `refresh --project` already produces for the same store, so
+ *    `memories index/validate/stats` run directly against a project store stop defaulting to
+ *    mismatched `"title"` ids.
+ * 4. Default: `"name"` in project mode (`opts.projectMode`), `"title"` otherwise (global / `--dest`).
  */
 export function resolveStoreIdSource(
   memoryFilePath: string,
@@ -219,6 +242,10 @@ export function resolveStoreIdSource(
     if (fromFm) return fromFm;
     const fromRaw = parseRawMemoryIdSource(rawMemory);
     if (fromRaw) return fromRaw;
+
+    if (opts.projectMode !== true && linksNamedSubindex(rawMemory)) {
+      return "name";
+    }
   }
 
   return opts.projectMode ? "name" : "title";
