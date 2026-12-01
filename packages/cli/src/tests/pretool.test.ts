@@ -3671,6 +3671,295 @@ describe("Part 7: PR #26 Fix 1 — shipped defaults, false-positive fixes, and r
     assert.ok(blockRes.logEntry?.matched.some((m) => m.id === "memory-shell-write"));
   });
 
+  it("Issue #28 (FN-1): blocks `open(str(Path('<store>/MEMORY.md')), 'w')` (two-level nested parens), while allowing a single-arg `open(str(Path(...)))` read", () => {
+    const storeSlash = storeDir.replace(/\\/g, "/");
+
+    const blockCmd = `python -c "open(str(Path('${storeSlash}/MEMORY.md')), 'w').write('x')"`;
+    const blockRes = runPreTool({
+      stdinJson: JSON.stringify({
+        tool_name: "Bash",
+        tool_input: { command: blockCmd },
+        cwd: "E:/AI/Research and Development",
+      }),
+      profilesPath,
+      logPath,
+    });
+    assert.equal(blockRes.exitCode, 2, `Expected FN-1 block for: ${blockCmd}`);
+    assert.ok(blockRes.logEntry?.matched.some((m) => m.id === "memory-shell-write"));
+
+    const allowCmd = `python -c "print(open(str(Path('${storeSlash}/MEMORY.md'))).read())"`;
+    const allowRes = runPreTool({
+      stdinJson: JSON.stringify({
+        tool_name: "Bash",
+        tool_input: { command: allowCmd },
+        cwd: "E:/AI/Research and Development",
+      }),
+      profilesPath,
+      logPath,
+    });
+    assert.equal(allowRes.exitCode, 0, `Expected FN-1 true-negative allow for: ${allowCmd}`);
+    assert.equal(allowRes.outcome, "allow");
+  });
+
+  it("Issue #28 (FN-2): blocks a multi-line heredoc `open(\\n '<store>/MEMORY.md',\\n 'w'\\n)`, while allowing the equivalent multi-line read-mode `open(...)`", () => {
+    const storeSlash = storeDir.replace(/\\/g, "/");
+
+    const blockCmd = `python - << 'EOF'\nopen(\n '${storeSlash}/MEMORY.md',\n 'w'\n).write('x')\nEOF`;
+    const blockRes = runPreTool({
+      stdinJson: JSON.stringify({
+        tool_name: "Bash",
+        tool_input: { command: blockCmd },
+        cwd: "E:/AI/Research and Development",
+      }),
+      profilesPath,
+      logPath,
+    });
+    assert.equal(blockRes.exitCode, 2, `Expected FN-2 block for: ${blockCmd}`);
+    assert.ok(blockRes.logEntry?.matched.some((m) => m.id === "memory-shell-write"));
+
+    const allowCmd = `python - << 'EOF'\nopen(\n '${storeSlash}/MEMORY.md',\n 'r'\n).read()\nEOF`;
+    const allowRes = runPreTool({
+      stdinJson: JSON.stringify({
+        tool_name: "Bash",
+        tool_input: { command: allowCmd },
+        cwd: "E:/AI/Research and Development",
+      }),
+      profilesPath,
+      logPath,
+    });
+    assert.equal(allowRes.exitCode, 0, `Expected FN-2 true-negative allow for: ${allowCmd}`);
+    assert.equal(allowRes.outcome, "allow");
+  });
+
+  it("Issue #28 (FN-3): blocks `python mutate.py --check <store>/BOARD.md` despite the `--check` flag (mutating name wins), while allowing an on-disk read-only script invoked with `--check`", () => {
+    const storeSlash = storeDir.replace(/\\/g, "/");
+    const roScript = join(tempDir, "fn3_inspect.py");
+    writeFileSync(
+      roScript,
+      "import sys, pathlib\nprint(pathlib.Path(sys.argv[1]).read_text())\n",
+      "utf-8",
+    );
+
+    const blockCmd = `python mutate.py --check "${storeSlash}/BOARD.md"`;
+    const blockRes = runPreTool({
+      stdinJson: JSON.stringify({
+        tool_name: "Bash",
+        tool_input: { command: blockCmd },
+        cwd: "E:/AI/Research and Development",
+      }),
+      profilesPath,
+      logPath,
+    });
+    assert.equal(blockRes.exitCode, 2, `Expected FN-3 block for: ${blockCmd}`);
+    assert.ok(blockRes.logEntry?.matched.some((m) => m.id === "memory-shell-write"));
+
+    // Also block an on-disk neutrally named mutating script even when invoked with `--check`
+    const sneakyScript = join(tempDir, "fn3_runner.py");
+    writeFileSync(
+      sneakyScript,
+      "import sys, pathlib\npathlib.Path(sys.argv[1]).write_text('x')\n",
+      "utf-8",
+    );
+    const sneakyBlockCmd = `python "${sneakyScript.replace(/\\/g, "/")}" --check "${storeSlash}/BOARD.md"`;
+    const sneakyRes = runPreTool({
+      stdinJson: JSON.stringify({
+        tool_name: "Bash",
+        tool_input: { command: sneakyBlockCmd },
+        cwd: "E:/AI/Research and Development",
+      }),
+      profilesPath,
+      logPath,
+    });
+    assert.equal(sneakyRes.exitCode, 2, `Expected FN-3 on-disk block for: ${sneakyBlockCmd}`);
+    assert.ok(sneakyRes.logEntry?.matched.some((m) => m.id === "memory-shell-write"));
+
+    const allowCmd = `python "${roScript.replace(/\\/g, "/")}" --check "${storeSlash}/BOARD.md"`;
+    const allowRes = runPreTool({
+      stdinJson: JSON.stringify({
+        tool_name: "Bash",
+        tool_input: { command: allowCmd },
+        cwd: "E:/AI/Research and Development",
+      }),
+      profilesPath,
+      logPath,
+    });
+    assert.equal(allowRes.exitCode, 0, `Expected FN-3 true-negative allow for: ${allowCmd}`);
+    assert.equal(allowRes.outcome, "allow");
+  });
+
+  it("Issue #28 (FN-4): blocks an on-disk script using `Path(...).open('w')` (mode as the sole, comma-less argument), while allowing the equivalent `Path(...).open('r')` read", () => {
+    const storeSlash = storeDir.replace(/\\/g, "/");
+    const writeScript = join(tempDir, "fn4_write_open.py");
+    writeFileSync(
+      writeScript,
+      "import sys\nfrom pathlib import Path\nPath(sys.argv[1]).open('w').write('mutated')\n",
+      "utf-8",
+    );
+    const readScript = join(tempDir, "fn4_read_open.py");
+    writeFileSync(
+      readScript,
+      "import sys\nfrom pathlib import Path\nprint(Path(sys.argv[1]).open('r').read())\n",
+      "utf-8",
+    );
+
+    const blockCmd = `python "${writeScript.replace(/\\/g, "/")}" "${storeSlash}/BOARD.md"`;
+    const blockRes = runPreTool({
+      stdinJson: JSON.stringify({
+        tool_name: "Bash",
+        tool_input: { command: blockCmd },
+        cwd: "E:/AI/Research and Development",
+      }),
+      profilesPath,
+      logPath,
+    });
+    assert.equal(blockRes.exitCode, 2, `Expected FN-4 block for: ${blockCmd}`);
+    assert.ok(blockRes.logEntry?.matched.some((m) => m.id === "memory-shell-write"));
+
+    const allowCmd = `python "${readScript.replace(/\\/g, "/")}" "${storeSlash}/BOARD.md"`;
+    const allowRes = runPreTool({
+      stdinJson: JSON.stringify({
+        tool_name: "Bash",
+        tool_input: { command: allowCmd },
+        cwd: "E:/AI/Research and Development",
+      }),
+      profilesPath,
+      logPath,
+    });
+    assert.equal(allowRes.exitCode, 0, `Expected FN-4 true-negative allow for: ${allowCmd}`);
+    assert.equal(allowRes.outcome, "allow");
+  });
+
+  it("Issue #28 (FN-5): blocks a missing on-disk `scripts/dump.py <store>/BOARD.md` (ambiguous verb, unverifiable), while allowing the unambiguous `scripts/count.py <store>/BOARD.md`", () => {
+    const storeSlash = storeDir.replace(/\\/g, "/");
+
+    const blockCmd = `python scripts/dump.py "${storeSlash}/BOARD.md"`;
+    const blockRes = runPreTool({
+      stdinJson: JSON.stringify({
+        tool_name: "Bash",
+        tool_input: { command: blockCmd },
+        cwd: "E:/AI/Research and Development",
+      }),
+      profilesPath,
+      logPath,
+    });
+    assert.equal(blockRes.exitCode, 2, `Expected FN-5 block for: ${blockCmd}`);
+    assert.ok(blockRes.logEntry?.matched.some((m) => m.id === "memory-shell-write"));
+
+    const allowCmd = `python scripts/count.py "${storeSlash}/BOARD.md"`;
+    const allowRes = runPreTool({
+      stdinJson: JSON.stringify({
+        tool_name: "Bash",
+        tool_input: { command: allowCmd },
+        cwd: "E:/AI/Research and Development",
+      }),
+      profilesPath,
+      logPath,
+    });
+    assert.equal(allowRes.exitCode, 0, `Expected FN-5 true-negative allow for: ${allowCmd}`);
+    assert.equal(allowRes.outcome, "allow");
+  });
+
+  it("Issue #28 (FN-6): blocks `Get-Item '<store>/BOARD.md' | Remove-Item` (pipeline target), while allowing `Get-Item '<non-store>/file.txt' | Remove-Item`", () => {
+    const storeSlash = storeDir.replace(/\\/g, "/");
+    const nonStoreFile = join(tempDir, "scratch.txt").replace(/\\/g, "/");
+
+    for (const blockCmd of [
+      `pwsh -Command "Get-Item '${storeSlash}/BOARD.md' | Remove-Item"`,
+      `pwsh -Command "Get-Item '${storeSlash}/BOARD.md' | Remove-Item -ErrorAction SilentlyContinue"`,
+    ]) {
+      const blockRes = runPreTool({
+        stdinJson: JSON.stringify({
+          tool_name: "Bash",
+          tool_input: { command: blockCmd },
+          cwd: "E:/AI/Research and Development",
+        }),
+        profilesPath,
+        logPath,
+      });
+      assert.equal(blockRes.exitCode, 2, `Expected FN-6 block for: ${blockCmd}`);
+      assert.ok(blockRes.logEntry?.matched.some((m) => m.id === "memory-shell-write"));
+    }
+
+    const allowCmd = `pwsh -Command "Get-Item '${nonStoreFile}' | Remove-Item"`;
+    const allowRes = runPreTool({
+      stdinJson: JSON.stringify({
+        tool_name: "Bash",
+        tool_input: { command: allowCmd },
+        cwd: "E:/AI/Research and Development",
+      }),
+      profilesPath,
+      logPath,
+    });
+    assert.equal(allowRes.exitCode, 0, `Expected FN-6 true-negative allow for: ${allowCmd}`);
+    assert.equal(allowRes.outcome, "allow");
+  });
+
+  it("Issue #28 (FN-7): blocks `Copy-Item` to a `$variable` assigned a store path, while allowing `Copy-Item` FROM a store TO a `$variable` assigned a non-store path", () => {
+    const storeSlash = storeDir.replace(/\\/g, "/");
+    const nonStoreDest = join(tempDir, "MEMORY-copy.md").replace(/\\/g, "/");
+
+    for (const blockCmd of [
+      `pwsh -Command "$dest = '${storeSlash}/MEMORY.md'; Copy-Item src.txt $dest"`,
+      `pwsh -Command "$dest = Join-Path '${storeSlash}' 'MEMORY.md'; Copy-Item src.txt $dest"`,
+      `pwsh -Command "Copy-Item '${storeSlash}/MEMORY.md' $unknownDest"`,
+    ]) {
+      const blockRes = runPreTool({
+        stdinJson: JSON.stringify({
+          tool_name: "Bash",
+          tool_input: { command: blockCmd },
+          cwd: "E:/AI/Research and Development",
+        }),
+        profilesPath,
+        logPath,
+      });
+      assert.equal(blockRes.exitCode, 2, `Expected FN-7 block for: ${blockCmd}`);
+      assert.ok(blockRes.logEntry?.matched.some((m) => m.id === "memory-shell-write"));
+    }
+
+    const allowCmd = `pwsh -Command "$dest = '${nonStoreDest}'; Copy-Item '${storeSlash}/MEMORY.md' $dest"`;
+    const allowRes = runPreTool({
+      stdinJson: JSON.stringify({
+        tool_name: "Bash",
+        tool_input: { command: allowCmd },
+        cwd: "E:/AI/Research and Development",
+      }),
+      profilesPath,
+      logPath,
+    });
+    assert.equal(allowRes.exitCode, 0, `Expected FN-7 true-negative allow for: ${allowCmd}`);
+    assert.equal(allowRes.outcome, "allow");
+  });
+
+  it("Issue #28 (FN-8): blocks `cd <store>; popd; rm BOARD.md` (popd on an empty stack must not reset tracked cwd), while allowing the same empty-stack `popd` outside the store", () => {
+    const storeSlash = storeDir.replace(/\\/g, "/");
+
+    const blockCmd = `cd "${storeSlash}" ; popd ; rm BOARD.md`;
+    const blockRes = runPreTool({
+      stdinJson: JSON.stringify({
+        tool_name: "Bash",
+        tool_input: { command: blockCmd },
+        cwd: "E:/AI/Research and Development",
+      }),
+      profilesPath,
+      logPath,
+    });
+    assert.equal(blockRes.exitCode, 2, `Expected FN-8 block for: ${blockCmd}`);
+    assert.ok(blockRes.logEntry?.matched.some((m) => m.id === "memory-shell-write"));
+
+    const allowCmd = `popd ; rm scratch.txt`;
+    const allowRes = runPreTool({
+      stdinJson: JSON.stringify({
+        tool_name: "Bash",
+        tool_input: { command: allowCmd },
+        cwd: "E:/AI/Research and Development",
+      }),
+      profilesPath,
+      logPath,
+    });
+    assert.equal(allowRes.exitCode, 0, `Expected FN-8 true-negative allow for: ${allowCmd}`);
+    assert.equal(allowRes.outcome, "allow");
+  });
+
   it("Ask 2 (FP-FS-1): allows earlier same-day time-only stamps (`~08:30 ET` edited at `21:30 ET`), while blocking genuinely future same-day stamps (`~22:30 ET` at `21:30 ET`)", () => {
     const boardPath = join(storeDir, "BOARD.md");
     const clock2130Ms = Date.UTC(2026, 10, 9, 2, 30, 0, 0); // 2026-11-08 21:30 ET (EST = UTC-5)
