@@ -61,6 +61,7 @@ function safeExit(code) {
 
 function clip(s, n) {
   if (!s) return '';
+  if (n <= 0) return '';
   s = String(s);
   if (s.length <= n) return s;
   return s.slice(0, n - 1).trimEnd() + '…';
@@ -84,7 +85,17 @@ function formatPointerLine(r) {
   const id  = r.entry.id || '(unnamed)';
   const sum = r.entry.summary || '';
   const pth = r.entry.path || '';
-  return clip(`- ${id} — ${sum} → ${pth}`, MAX_LINE_CHARS);
+  // Issue #13: clipping the WHOLE line at MAX_LINE_CHARS could truncate the
+  // " → <path>" suffix away entirely when id/summary ran long — the pointer
+  // then carries no path for the agent to open. Clip only the "- id — summary"
+  // PREFIX down to whatever budget is left after the suffix, so the file path
+  // always survives whole (unless the suffix alone already exceeds
+  // MAX_LINE_CHARS, in which case the suffix is kept whole and the line is
+  // allowed to exceed the cap rather than truncate the path).
+  const suffix = pth ? ` → ${pth}` : '';
+  const prefix = `- ${id} — ${sum}`;
+  const prefixBudget = Math.max(0, MAX_LINE_CHARS - suffix.length);
+  return clip(prefix, prefixBudget) + suffix;
 }
 
 /**

@@ -67,14 +67,28 @@ function parseScalarValue(rawVal: string): string | number | boolean {
 }
 
 // ── Parse frontmatter from file content ────────────────────────
+/**
+ * Parse a `---` delimited frontmatter block.
+ *
+ * `frontmatter` is `null` whenever the block has no usable `id:` / `name:`
+ * (topic-entry validation still requires one of those) — but `metadata`
+ * is ALWAYS returned (possibly `{}`) so callers that only care about opt-in
+ * keys (`enforce_limits`, `max_lines`, `max_bytes`, `loadout_role`, etc. —
+ * #14) can read them from an index file's frontmatter even when it carries
+ * no `name:`/`id:` of its own.
+ */
 export function parseFrontmatter(
   content: string,
-): { frontmatter: Frontmatter | null; body: string } {
+): {
+  frontmatter: Frontmatter | null;
+  body: string;
+  metadata: Record<string, string | number | boolean>;
+} {
   const normalized = content.startsWith("\ufeff") ? content.slice(1) : content;
   const lines = normalized.split("\n");
 
   if (lines[0]?.trim() !== "---") {
-    return { frontmatter: null, body: content };
+    return { frontmatter: null, body: content, metadata: {} };
   }
 
   let closeIndex = -1;
@@ -86,7 +100,7 @@ export function parseFrontmatter(
   }
 
   if (closeIndex === -1) {
-    return { frontmatter: null, body: content };
+    return { frontmatter: null, body: content, metadata: {} };
   }
 
   const fmLines = lines.slice(1, closeIndex);
@@ -283,7 +297,10 @@ export function parseFrontmatter(
         : "";
 
   if (!rawId) {
-    return { frontmatter: null, body: content };
+    // #14: no usable id/name — still surface opt-in keys (enforce_limits,
+    // max_lines, max_bytes, loadout_role, etc.) so index-file frontmatter
+    // without name/id is not silently ignored by callers that read `metadata`.
+    return { frontmatter: null, body: content, metadata };
   }
 
   const priority: Priority = VALID_PRIORITIES.has(data.priority as string)
@@ -312,7 +329,7 @@ export function parseFrontmatter(
     ...(supersedes !== undefined ? { supersedes } : {}),
   };
 
-  return { frontmatter: fm, body };
+  return { frontmatter: fm, body, metadata };
 }
 
 function parseTriggers(raw: unknown): Triggers {

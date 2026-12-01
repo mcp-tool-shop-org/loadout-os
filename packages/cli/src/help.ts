@@ -285,7 +285,7 @@ export const COMMAND_HELP: Record<string, HelpEntry> = {
     synopsis: 'loadout-os hook test [--prompt "<text>"] [--repo-root <dir>] [--json]',
     flags: [
       ["--prompt \"<text>\"", "prompt to drive the hook with (default a sample)"],
-      ["--repo-root <dir>", "repo root holding apps/hook/loadout-hook.mjs (default cwd)"],
+      ["--repo-root <dir>", "repo root holding apps/hook/dist/loadout-hook.mjs (default cwd)"],
       ["--json", "machine-readable output"],
     ],
     note: "Runs in an isolated HOME so the live usage.jsonl is never written.",

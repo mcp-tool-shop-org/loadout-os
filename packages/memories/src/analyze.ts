@@ -33,8 +33,12 @@ export function detectSubindex(
 ): { isSubindex: boolean; defaultPriority?: Priority } {
   const base = basename(refPath).toLowerCase();
   const isNamedSubindex = /^index-.+\.md$/i.test(base);
-  const { frontmatter } = parseFrontmatter(content);
-  const role = frontmatter?.metadata?.loadout_role;
+  // #14: read the always-present `metadata` field (not `frontmatter?.metadata`)
+  // so a sub-index file whose frontmatter carries ONLY `loadout_role: subindex`
+  // (no `name:`/`id:`) is still detected — parseFrontmatter returns
+  // `frontmatter: null` in that case, which would otherwise hide the opt-in.
+  const { metadata } = parseFrontmatter(content);
+  const role = metadata.loadout_role;
   const isRoleSubindex = role === "subindex";
 
   if (!isNamedSubindex && !isRoleSubindex) {
@@ -42,7 +46,7 @@ export function detectSubindex(
   }
 
   let defaultPriority: Priority | undefined;
-  const rawDefault = frontmatter?.metadata?.loadout_default_priority;
+  const rawDefault = metadata.loadout_default_priority;
   if (typeof rawDefault === "string" && VALID_PRIORITIES.has(rawDefault)) {
     defaultPriority = rawDefault as Priority;
   } else if (base === "index-archive.md") {

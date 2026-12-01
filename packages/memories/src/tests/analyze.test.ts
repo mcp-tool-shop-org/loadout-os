@@ -1,8 +1,10 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { join, dirname } from "node:path";
+import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { analyzeMemoryMd, extractKeywords } from "../analyze.js";
+import { analyzeMemoryMd, extractKeywords, detectSubindex } from "../analyze.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const FIXTURES = join(__dirname, "..", "..", "src", "tests", "fixtures");
@@ -49,6 +51,69 @@ describe("analyzeMemoryMd error handling", () => {
     assert.ok(analysis.missingFiles.length >= 2);
     // Should not throw even when topic files are missing
     assert.ok(typeof analysis.totalTokens === "number");
+  });
+});
+
+// Issue #14: a referenced file's frontmatter holding ONLY the `loadout_role:
+// subindex` opt-in key — no `name:`, no `id:` — must still be classified as a
+// sub-index. parseFrontmatter previously returned `frontmatter: null` whenever
+// name/id were both absent, so `detectSubindex` (reading `frontmatter?.metadata`)
+// silently missed it and the file would wrongly fall through as a topic entry.
+describe("detectSubindex (#14)", () => {
+  it("classifies a file as a sub-index via metadata.loadout_role even with no name/id in its frontmatter", () => {
+    const content = ["---", "loadout_role: subindex", "---", "# Archive", "Body."].join("\n");
+    const result = detectSubindex("archive-board.md", content);
+    assert.equal(result.isSubindex, true);
+  });
+
+  it("does not misclassify ordinary nameless/idless frontmatter (no loadout_role) as a sub-index", () => {
+    const content = ["---", "enforce_limits: true", "---", "# Not A Subindex", "Body."].join("\n");
+    const result = detectSubindex("plain-topic.md", content);
+    assert.equal(result.isSubindex, false);
+  });
+
+  it("MEMORY.md analysis treats a nameless/idless loadout_role: subindex file as a SUB-INDEX, not a bogus topic entry", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "loadout-analyze-subindex-noname-"));
+    try {
+      writeFileSync(
+        join(tmp, "nested-topic.md"),
+        ["---", "id: nested-topic", "keywords: [nested]", "priority: domain", "---", "# Nested", "Body.", ""].join(
+          "\n",
+        ),
+      );
+      writeFileSync(
+        join(tmp, "archive-board.md"),
+        [
+          "---",
+          "loadout_role: subindex",
+          "---",
+          "# Archive",
+          "",
+          "- Nested Topic — a nested entry → `nested-topic.md`",
+          "",
+        ].join("\n"),
+      );
+      writeFileSync(
+        join(tmp, "MEMORY.md"),
+        ["# MEMORY", "", "## Topics", "", "- Archive — archive board → `archive-board.md`", ""].join("\n"),
+      );
+
+      const analysis = analyzeMemoryMd(join(tmp, "MEMORY.md"));
+      assert.ok(
+        analysis.subindexFiles?.includes("archive-board.md"),
+        "archive-board.md (nameless/idless frontmatter) must be classified as a sub-index",
+      );
+      assert.ok(
+        !analysis.refs.some((r) => r.path === "archive-board.md"),
+        "the sub-index file itself must NOT appear as a topic entry ref",
+      );
+      assert.ok(
+        analysis.refs.some((r) => r.path === "nested-topic.md"),
+        "the sub-index's own entries must be expanded into refs",
+      );
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });
 
