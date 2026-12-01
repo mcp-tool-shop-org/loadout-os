@@ -24,10 +24,17 @@ export function extractKeywordsFromTitle(title: string, filePath?: string): stri
 
 const VALID_PRIORITIES = new Set<Priority>(["core", "domain", "manual"]);
 
+// #22: must stay in exact parity with `unquoteScalar` in
+// packages/kernel/src/frontmatter.ts — strip surrounding quotes, unescape
+// `\"`/`\'`, then trim interior whitespace (so `priority: " core "` resolves
+// to the valid enum value "core" the same way in both readers).
 function stripSurroundingQuotes(s: string): string {
   const t = s.trim();
-  if (t.length >= 2 && ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'")))) {
-    return t.slice(1, -1).trim();
+  if (t.length >= 2 && t.startsWith('"') && t.endsWith('"')) {
+    return t.slice(1, -1).replace(/\\"/g, '"').trim();
+  }
+  if (t.length >= 2 && t.startsWith("'") && t.endsWith("'")) {
+    return t.slice(1, -1).replace(/\\'/g, "'").trim();
   }
   return t;
 }
@@ -73,16 +80,20 @@ function parseFrontmatterPriorityAndId(content: string): {
         const key = trimmed.slice(0, colonIdx).trim();
         const rawVal = trimmed.slice(colonIdx + 1).trim();
         const val = stripSurroundingQuotes(rawVal);
-        if (key === "priority" && VALID_PRIORITIES.has(val as Priority)) {
-          metaPriority = val as Priority;
-        } else if (
-          key === "id" &&
-          val.length > 0 &&
-          rawVal !== "true" &&
-          rawVal !== "false" &&
-          !/^-?\d+(\.\d+)?$/.test(rawVal)
-        ) {
-          metaId = val;
+        // #22: a duplicate key's LAST occurrence always wins, even when it's
+        // invalid — unconditionally overwrite (to undefined when invalid)
+        // rather than only setting on success, so this agrees with kernel's
+        // `parseFrontmatter`, which overwrites `data[key]` on every
+        // occurrence regardless of validity.
+        if (key === "priority") {
+          metaPriority = VALID_PRIORITIES.has(val as Priority) ? (val as Priority) : undefined;
+        } else if (key === "id") {
+          const idValid =
+            val.length > 0 &&
+            rawVal !== "true" &&
+            rawVal !== "false" &&
+            !/^-?\d+(\.\d+)?$/.test(rawVal);
+          metaId = idValid ? val : undefined;
         }
         continue;
       }
@@ -110,20 +121,31 @@ function parseFrontmatterPriorityAndId(content: string): {
     }
 
     if (rawVal.startsWith("[") && rawVal.endsWith("]")) continue;
-    if (rawVal === "true" || rawVal === "false") continue;
+    if (rawVal === "true" || rawVal === "false") {
+      if (key === "priority") topPriority = undefined;
+      else if (key === "id") topId = undefined;
+      continue;
+    }
 
     const val = stripSurroundingQuotes(rawVal);
-    if (key === "priority" && VALID_PRIORITIES.has(val as Priority)) {
-      topPriority = val as Priority;
-    } else if (key === "id" && val.length > 0) {
-      topId = val;
+    // #22: same unconditional last-wins overwrite as the metadata block above.
+    if (key === "priority") {
+      topPriority = VALID_PRIORITIES.has(val as Priority) ? (val as Priority) : undefined;
+    } else if (key === "id") {
+      topId = val.length > 0 ? val : undefined;
     }
   }
 
   return { topPriority, metaPriority, topId, metaId };
 }
 
-function readExplicitPriority(content: string): Priority | undefined {
+/**
+ * Resolve the explicit `priority:` (top-level wins, else `metadata.priority`)
+ * declared in the raw YAML frontmatter block, or `undefined` when neither is a
+ * valid, explicitly-declared priority. Exported (#22) so tests can pin exact
+ * parity against kernel's `parseFrontmatter(...).frontmatter.priority`.
+ */
+export function readExplicitPriority(content: string): Priority | undefined {
   const { topPriority, metaPriority } = parseFrontmatterPriorityAndId(content);
   return topPriority ?? metaPriority;
 }
@@ -136,7 +158,13 @@ export function hasExplicitPriority(content: string): boolean {
   return readExplicitPriority(content) !== undefined;
 }
 
-function readExplicitId(content: string): string | undefined {
+/**
+ * Resolve the explicit `id:` (top-level wins, else `metadata.id`) declared in
+ * the raw YAML frontmatter block, or `undefined` when neither is a valid,
+ * non-empty, explicitly-declared id. Exported (#22) so tests can pin exact
+ * parity against kernel's `parseFrontmatter(...).frontmatter.id` fallback chain.
+ */
+export function readExplicitId(content: string): string | undefined {
   const { topId, metaId } = parseFrontmatterPriorityAndId(content);
   return topId ?? metaId;
 }

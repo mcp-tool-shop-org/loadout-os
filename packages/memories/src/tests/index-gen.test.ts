@@ -4,9 +4,15 @@ import { existsSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { join, dirname, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { matchLoadout } from "@mcptoolshop/ai-loadout";
+import { matchLoadout, parseFrontmatter } from "@mcptoolshop/ai-loadout";
 import { analyzeMemoryMd } from "../analyze.js";
-import { generateIndex, hasExplicitId, hasExplicitPriority } from "../index-gen.js";
+import {
+  generateIndex,
+  hasExplicitId,
+  hasExplicitPriority,
+  readExplicitId,
+  readExplicitPriority,
+} from "../index-gen.js";
 import { validateMemory, validateMemoryIndex } from "../validate.js";
 import { syncSummaries, placeOrMoveEntry, resolveTargetIndexFile } from "../sync.js";
 
@@ -1175,5 +1181,119 @@ describe("sub-index expansion, frontmatter summary authority, and keyword extrac
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
+  });
+
+  // #22 item 6: pin exact agreement between kernel's `parseFrontmatter` and
+  // the memories-local raw-scan readers (`readExplicitPriority`/`readExplicitId`,
+  // exported from index-gen.ts) on the quoting/escaping/duplicate-key edge
+  // cases that previously diverged.
+  describe("frontmatter reader parity between kernel parseFrontmatter and memories index-gen (#22)", () => {
+    it("agrees on whitespace inside quotes", () => {
+      const content = [
+        "---",
+        'id: "  padded-id  "',
+        'priority: " core "',
+        "---",
+        "Body",
+      ].join("\n");
+      const { frontmatter } = parseFrontmatter(content);
+      assert.ok(frontmatter);
+      assert.equal(frontmatter.id, "padded-id");
+      assert.equal(frontmatter.priority, "core");
+      assert.equal(readExplicitId(content), frontmatter.id);
+      assert.equal(readExplicitPriority(content), frontmatter.priority);
+      assert.equal(hasExplicitId(content), true);
+      assert.equal(hasExplicitPriority(content), true);
+    });
+
+    it("agrees on escaped quotes in id", () => {
+      const content = ["---", 'id: "esc\\"aped\\"id"', "---", "Body"].join("\n");
+      const { frontmatter } = parseFrontmatter(content);
+      assert.ok(frontmatter);
+      assert.equal(frontmatter.id, 'esc"aped"id');
+      assert.equal(readExplicitId(content), frontmatter.id);
+      assert.equal(hasExplicitId(content), true);
+    });
+
+    it("agrees that a duplicate key's invalid last occurrence beats an earlier valid one", () => {
+      const content = [
+        "---",
+        "id: dup-priority",
+        "priority: core",
+        "priority: bogus",
+        "---",
+        "Body",
+      ].join("\n");
+      const { frontmatter } = parseFrontmatter(content);
+      assert.ok(frontmatter);
+      // kernel falls all the way back to the "domain" default (no metadata
+      // fallback present); memories agrees there is no explicit priority.
+      assert.equal(frontmatter.priority, "domain");
+      assert.equal(readExplicitPriority(content), undefined);
+      assert.equal(hasExplicitPriority(content), false);
+    });
+
+    it("agrees that an invalid top-level priority falls back to a valid metadata.priority", () => {
+      const content = [
+        "---",
+        "id: t",
+        "priority: bogus",
+        "metadata:",
+        "  priority: core",
+        "---",
+        "Body",
+      ].join("\n");
+      const { frontmatter } = parseFrontmatter(content);
+      assert.ok(frontmatter);
+      assert.equal(frontmatter.priority, "core");
+      assert.equal(readExplicitPriority(content), frontmatter.priority);
+      assert.equal(hasExplicitPriority(content), true);
+    });
+
+    it("agrees that a non-string metadata.id (number or boolean) is never used as the id", () => {
+      const numericMetaId = [
+        "---",
+        "name: Numeric Meta Id",
+        "metadata:",
+        "  id: 123",
+        "---",
+        "Body",
+      ].join("\n");
+      const numericParsed = parseFrontmatter(numericMetaId);
+      assert.ok(numericParsed.frontmatter);
+      assert.equal(numericParsed.frontmatter.id, "numeric-meta-id");
+      assert.equal(readExplicitId(numericMetaId), undefined);
+      assert.equal(hasExplicitId(numericMetaId), false);
+
+      const booleanMetaId = [
+        "---",
+        "name: Boolean Meta Id",
+        "metadata:",
+        "  id: true",
+        "---",
+        "Body",
+      ].join("\n");
+      const booleanParsed = parseFrontmatter(booleanMetaId);
+      assert.ok(booleanParsed.frontmatter);
+      assert.equal(booleanParsed.frontmatter.id, "boolean-meta-id");
+      assert.equal(readExplicitId(booleanMetaId), undefined);
+      assert.equal(hasExplicitId(booleanMetaId), false);
+    });
+
+    it("agrees on ignoring an indented line under a block scalar", () => {
+      const content = [
+        "---",
+        "id: block-scalar",
+        "description: |",
+        "  priority: core",
+        "---",
+        "Body",
+      ].join("\n");
+      const { frontmatter } = parseFrontmatter(content);
+      assert.ok(frontmatter);
+      assert.equal(frontmatter.priority, "domain");
+      assert.equal(readExplicitPriority(content), undefined);
+      assert.equal(hasExplicitPriority(content), false);
+    });
   });
 });
