@@ -853,6 +853,118 @@ test("idSource resolution (CLI): refresh and memories commands honor idSource de
   }
 });
 
+test("Issue #18: memories index/validate/stats on a project store (MEMORY.md linking index-*.md) auto-default to idSource='name', matching refresh --project ids, while explicit --id-source/.loadout.json/frontmatter overrides still win", () => {
+  const sb = makeRefreshSandbox({ valid: true });
+  try {
+    const projRoot = join(sb.dir, "proj-issue18");
+    mkdirSync(projRoot, { recursive: true });
+
+    // Topic carries frontmatter `name:` but NO explicit `id:`, so the resolved idSource
+    // actually changes the derived id ("ada" vs "ada-user-profile").
+    writeFileSync(
+      join(sb.storeDir, "user_profile.md"),
+      [
+        "---",
+        "name: Ada User Profile",
+        "description: User profile and preferences",
+        "---",
+        "# User Profile",
+        "",
+      ].join("\n"),
+      "utf-8",
+    );
+    // MEMORY.md links a sub-index (index-*.md) — the #18 signal that this is a
+    // project/sub-indexed store, even though NOTHING here passes --project.
+    writeFileSync(
+      join(sb.storeDir, "index-projects.md"),
+      "# Projects\n- [Ada](user_profile.md) — User profile\n",
+      "utf-8",
+    );
+    writeFileSync(
+      sb.memoryMd,
+      "# Memory\n- [Projects](index-projects.md) — Projects sub-index\n",
+      "utf-8",
+    );
+
+    // 0. Cross-check: `refresh --project` against this exact store resolves idSource='name'.
+    const projRes = runRefresh({ store: sb.storeDir, project: projRoot });
+    const projWritten = JSON.parse(readFileSync(projRes.dest, "utf-8"));
+    assert.deepEqual(
+      projWritten.entries.map((e: { id: string }) => e.id),
+      ["ada-user-profile"],
+    );
+
+    // 1. `memories index` run directly against the SAME store (there is no --project flag on
+    // this command) must auto-detect the linked sub-index and resolve the SAME "name" id —
+    // before the #18 fix this defaulted to "title" ("ada"), mismatching refresh --project.
+    const idxJson = JSON.parse(
+      captureLog(() => dispatch(["memories", "index", sb.memoryMd, "--json"])),
+    );
+    assert.equal(idxJson.index.entries[0].id, "ada-user-profile");
+
+    // 2. `memories stats` builds its index the same way and reports the matching id.
+    const statsJson = JSON.parse(
+      captureLog(() => dispatch(["memories", "stats", sb.memoryMd, "--json"])),
+    );
+    assert.ok(statsJson.topEntries.some((e: { id: string }) => e.id === "ada-user-profile"));
+
+    // 3. `memories validate` also resolves "name" internally: forcing a stale summary (that would
+    // report via entryId) confirms the ID used is the "name" id, not the "title" id.
+    writeFileSync(
+      join(sb.storeDir, "index-projects.md"),
+      "# Projects\n- [Ada](user_profile.md) — Stale bullet text that no longer matches frontmatter\n",
+      "utf-8",
+    );
+    const valJson = JSON.parse(
+      captureLog(() => dispatch(["memories", "validate", sb.memoryMd, "--json"])),
+    );
+    const staleIssue = valJson.issues.find((i: { code: string }) => i.code === "STALE_INDEX_SUMMARY");
+    assert.ok(staleIssue, "expected a STALE_INDEX_SUMMARY warning");
+    assert.equal(staleIssue.entryId, "ada-user-profile");
+    // restore the clean bullet for the remaining assertions
+    writeFileSync(
+      join(sb.storeDir, "index-projects.md"),
+      "# Projects\n- [Ada](user_profile.md) — User profile\n",
+      "utf-8",
+    );
+
+    // 4. Explicit `--id-source title` still overrides auto-detection back to "title".
+    const idxTitleJson = JSON.parse(
+      captureLog(() => dispatch(["memories", "index", sb.memoryMd, "--id-source", "title", "--json"])),
+    );
+    assert.equal(idxTitleJson.index.entries[0].id, "ada");
+
+    // 5. `.loadout.json` idSource: "title" also overrides auto-detection back to "title".
+    writeFileSync(join(sb.storeDir, ".loadout.json"), JSON.stringify({ idSource: "title" }), "utf-8");
+    const idxCfgTitleJson = JSON.parse(
+      captureLog(() => dispatch(["memories", "index", sb.memoryMd, "--json"])),
+    );
+    assert.equal(idxCfgTitleJson.index.entries[0].id, "ada");
+    unlinkSync(join(sb.storeDir, ".loadout.json"));
+
+    // 6. MEMORY.md frontmatter `id_source: title` also overrides auto-detection back to "title".
+    writeFileSync(
+      sb.memoryMd,
+      [
+        "---",
+        "metadata:",
+        "  id_source: title",
+        "---",
+        "# Memory",
+        "- [Projects](index-projects.md) — Projects sub-index",
+        "",
+      ].join("\n"),
+      "utf-8",
+    );
+    const idxFmTitleJson = JSON.parse(
+      captureLog(() => dispatch(["memories", "index", sb.memoryMd, "--json"])),
+    );
+    assert.equal(idxFmTitleJson.index.entries[0].id, "ada");
+  } finally {
+    sb.cleanup();
+  }
+});
+
 test("Issue #25 Item 5: refresh --project without --store uses profiles.json store or refuses with PROJECT_STORE_REQUIRED; checks source_store on refresh; and preserves .bak across stores on the exact two-run sequence", () => {
   const sbA = makeRefreshSandbox({ valid: true });
   const sbB = makeRefreshSandbox({ valid: true });
