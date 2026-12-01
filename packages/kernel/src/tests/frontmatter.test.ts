@@ -209,6 +209,123 @@ describe("parseFrontmatter", () => {
     assert.equal(conflict.frontmatter.id, "top-id");
     assert.equal(conflict.frontmatter.priority, "domain");
   });
+
+  // #22 item 6: whitespace inside quotes must be trimmed away AFTER unquoting,
+  // so a stray quoted-with-padding value still resolves to a valid enum/id.
+  it("trims interior whitespace inside quoted scalars (#22)", () => {
+    const content = [
+      "---",
+      'id: "  padded-id  "',
+      'priority: " core "',
+      "---",
+      "Body",
+    ].join("\n");
+    const { frontmatter } = parseFrontmatter(content);
+    assert.ok(frontmatter);
+    assert.equal(frontmatter.id, "padded-id");
+    assert.equal(frontmatter.priority, "core");
+  });
+
+  // #22 item 6: escaped quotes inside a quoted `id:` must be unescaped.
+  it("unescapes escaped quotes inside a quoted id (#22)", () => {
+    const content = [
+      "---",
+      'id: "esc\\"aped\\"id"',
+      "---",
+      "Body",
+    ].join("\n");
+    const { frontmatter } = parseFrontmatter(content);
+    assert.ok(frontmatter);
+    assert.equal(frontmatter.id, 'esc"aped"id');
+  });
+
+  // #22 item 6: a duplicate top-level key's LAST occurrence wins, even when
+  // that last occurrence is invalid — the earlier valid value must NOT stick.
+  it("lets a duplicate key's last (invalid) occurrence win over an earlier valid one (#22)", () => {
+    const content = [
+      "---",
+      "id: dup-priority",
+      "priority: core",
+      "priority: bogus",
+      "---",
+      "Body",
+    ].join("\n");
+    const { frontmatter } = parseFrontmatter(content);
+    assert.ok(frontmatter);
+    // Last occurrence ("bogus") is invalid and no metadata.priority fallback
+    // exists, so priority falls all the way back to the "domain" default —
+    // it must NOT stay pinned to the earlier valid "core".
+    assert.equal(frontmatter.priority, "domain");
+  });
+
+  // #22 item 7: an invalid top-level priority with a valid metadata.priority
+  // falls back to the metadata value.
+  it("falls back to a valid metadata.priority when the top-level priority is invalid (#22)", () => {
+    const content = [
+      "---",
+      "id: t",
+      "priority: bogus",
+      "metadata:",
+      "  priority: core",
+      "---",
+      "Body",
+    ].join("\n");
+    const { frontmatter } = parseFrontmatter(content);
+    assert.ok(frontmatter);
+    assert.equal(frontmatter.priority, "core");
+  });
+
+  // #22 item 7: a non-string metadata.id (numeric 123, boolean true) must NOT
+  // be used as the frontmatter id — it falls back to the slugified name.
+  it("ignores a non-string metadata.id (number or boolean) and falls back to slugified name (#22)", () => {
+    const numericMetaId = parseFrontmatter(
+      [
+        "---",
+        "name: Numeric Meta Id",
+        "metadata:",
+        "  id: 123",
+        "---",
+        "Body",
+      ].join("\n"),
+    );
+    assert.ok(numericMetaId.frontmatter);
+    assert.equal(numericMetaId.frontmatter.id, "numeric-meta-id");
+    assert.equal(numericMetaId.frontmatter.metadata?.id, 123);
+
+    const booleanMetaId = parseFrontmatter(
+      [
+        "---",
+        "name: Boolean Meta Id",
+        "metadata:",
+        "  id: true",
+        "---",
+        "Body",
+      ].join("\n"),
+    );
+    assert.ok(booleanMetaId.frontmatter);
+    assert.equal(booleanMetaId.frontmatter.id, "boolean-meta-id");
+    assert.equal(booleanMetaId.frontmatter.metadata?.id, true);
+  });
+
+  // #22 item 8: an indented line that happens to look like "priority: core"
+  // under a block-scalar `description: |` must NOT be picked up as a real
+  // top-level (or metadata) key.
+  it("ignores an indented line under a block scalar instead of misreading it as a key (#22)", () => {
+    const content = [
+      "---",
+      "id: block-scalar",
+      "description: |",
+      "  priority: core",
+      "---",
+      "Body",
+    ].join("\n");
+    const { frontmatter } = parseFrontmatter(content);
+    assert.ok(frontmatter);
+    assert.equal(frontmatter.id, "block-scalar");
+    // No valid top-level or metadata priority was actually declared, so the
+    // indented "priority: core" line must NOT leak through as "core".
+    assert.equal(frontmatter.priority, "domain");
+  });
 });
 
 describe("serializeFrontmatter", () => {

@@ -46,12 +46,17 @@ function slugifyName(name: string): string {
   return parts.join("-");
 }
 
+// #22: quoted scalars strip their surrounding quotes, unescape `\"`/`\'`, and
+// then trim interior whitespace — so `priority: " core "` still resolves to
+// the valid enum value "core". This exact strip→unescape→trim order must stay
+// in parity with `stripSurroundingQuotes` in packages/memories/src/index-gen.ts
+// (see the parity tests in both packages' test suites pinning agreement).
 function unquoteScalar(rawVal: string): string {
   if (rawVal.startsWith('"') && rawVal.endsWith('"') && rawVal.length >= 2) {
-    return rawVal.slice(1, -1).replace(/\\"/g, '"');
+    return rawVal.slice(1, -1).replace(/\\"/g, '"').trim();
   }
   if (rawVal.startsWith("'") && rawVal.endsWith("'") && rawVal.length >= 2) {
-    return rawVal.slice(1, -1).replace(/\\'/g, "'");
+    return rawVal.slice(1, -1).replace(/\\'/g, "'").trim();
   }
   return rawVal;
 }

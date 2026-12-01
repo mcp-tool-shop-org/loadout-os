@@ -49,11 +49,26 @@ function matchArrowRef(line: string): [string, string, string] | null {
 const INLINE_PATH_RE = /`(memory\/[^\s`]+|[^\s`]+\.md)`/;
 
 // Match a bullet whose FIRST token is a Markdown link to a .md file, optionally
-// bolded and optionally led by a short status marker: "- [Title](file.md) — hook",
-// "- **[Title](dir/file.md)** — hook", "- **⭐ [Title](file.md)** — hook".
-// This is the index format Claude Code's own memory instructions prescribe.
+// bolded and optionally led by a short status marker, in EITHER order relative
+// to the bold wrapper: "- [Title](file.md) — hook", "- **[Title](dir/file.md)** — hook",
+// "- **⭐ [Title](file.md)** — hook", "- ⭐ **[Title](file.md)** — hook". This is the
+// index format Claude Code's own memory instructions prescribe.
+//
+// The link-text group accepts one level of nested `[...]` (e.g.
+// "[Loop [v2]](loop.md)") and text with no alphanumerics at all (e.g.
+// "[—](loop.md)") via the `(?:[^\[\]]|\[[^\[\]]*\])+` alternation.
+//
+// `#` is deliberately excluded from the path capture (`[^)#\s]+`), and any
+// fragment is consumed separately by the optional `(?:#[^)\s]*)?` group. This
+// means:
+//   - "notes.txt#sec.md" is NOT treated as a `.md` link: the path capture stops
+//     at the `#`, leaving "notes.txt" — which doesn't end in ".md" — so the
+//     whole regex fails to match (correctly rejecting the wrong-extension file).
+//   - "loop.md#sec" resolves cleanly to path "loop.md" with the "#sec" fragment
+//     discarded, so trailing hook text like "→ verify" is never mistaken for an
+//     arrow-ref target reached through the fragment.
 const LINK_REF_RE =
-  /^[-*]\s+(\*\*)?(?:[^\[\]\w\s*]{1,4}\s*)?\[([^\]]+)\]\(([^)#\s]+\.md)(?:#[^)\s]*)?\)\1?(.*)$/;
+  /^[-*]\s+(?:\*\*)?(?:[^\[\]\w\s*]{1,4}\s*)?(?:\*\*)?\[((?:[^\[\]]|\[[^\[\]]*\])+)\]\(([^)#\s]+\.md)(?:#[^)\s]*)?\)(?:\*\*)?(.*)$/;
 
 /**
  * Is `path` a genuine relative topic ref (not a prose path-citation)?
@@ -149,26 +164,43 @@ function parseRefLine(line: string, lineNum: number): MemoryRef | null {
   if (!stripped) return null;
 
   const arrowMatch = matchArrowRef(line);
+  const linkMatch = line.match(LINK_REF_RE);
   const hasBacktickedArrowTarget =
     arrowMatch !== null && line.trimEnd().endsWith("`" + arrowMatch[2] + "`");
 
   // Markdown-link entries: "- [Title](file.md) — hook".
   //
-  // MEM-B12 / #20: for a bullet whose first token is a Markdown link to a
-  // relative .md file, the link branch wins unless the line has an arrow whose
-  // target is backticked (the MEM-B12 shape: `- [Old](old.md) Topic — desc → \`memory/topic.md\``).
-  const linkMatch = !hasBacktickedArrowTarget ? line.match(LINK_REF_RE) : null;
-  if (linkMatch) {
-    const [, , text, path, rest] = linkMatch;
+  // MEM-B12 / #20 / #22: for a bullet whose first token is a Markdown link to a
+  // relative .md file, the link branch normally wins. The arrow branch is only
+  // allowed to override the link when the line has a BACKTICKED arrow target
+  // AND either:
+  //   (a) that target itself looks like a genuine `.md` topic path (the
+  //       MEM-B12 shape: `- [Old](old.md) Topic — desc → \`memory/topic.md\``), or
+  //   (b) the text after the link does NOT start with a hook separator
+  //       (—, --, -, :), meaning there's no real hook description riding
+  //       along with the link, so the arrow is more likely the real ref.
+  // Without this, a line like "- [Loop](loop.md) — teach → `verify`" — whose
+  // hook text just happens to END with a backticked, non-.md token — would
+  // wrongly lose its link ref and report MISSING_TOPIC_FILE: verify (#22).
+  const arrowTargetLooksLikeMdPath = arrowMatch !== null && /\.md$/i.test(arrowMatch[2]);
+  const linkTrailingText = linkMatch ? linkMatch[3].trim() : "";
+  const trailingStartsWithHookSep = /^(?:—|--|-|:)/.test(linkTrailingText);
+  const arrowOverridesLink =
+    hasBacktickedArrowTarget && (arrowTargetLooksLikeMdPath || !trailingStartsWithHookSep);
+  const effectiveLinkMatch = arrowOverridesLink ? null : linkMatch;
+  if (effectiveLinkMatch) {
+    const [, text, path, rest] = effectiveLinkMatch;
     if (isRelativeTopicPath(path) && !/^[a-z][a-z0-9+.-]*:/i.test(path)) {
       const split = splitNameDesc(text);
       const name = split.name;
       const after = rest.trim().replace(/^(?:—|--|-|:)\s*/, "").trim();
       const description = after || split.description;
-      const id = nameToId(name);
-      if (id && !id.startsWith("-") && !id.endsWith("-")) {
-        return { name, description, path, line: lineNum };
-      }
+      // #22: a genuine Markdown-link match is already a strong, unambiguous
+      // signal (unlike the inline-path/arrow branches below, which have to
+      // defend against prose citations). Don't additionally reject entries
+      // whose derived kebab id would be empty or dashy (e.g. link text with
+      // no alphanumerics, like "[—](loop.md)") — the name is still useful.
+      return { name, description, path, line: lineNum };
     }
   }
 
