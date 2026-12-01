@@ -34,6 +34,7 @@ import {
   parsePostToolUsePayload,
 } from "../hook.js";
 import { runRefresh } from "../refresh.js";
+import { defaultDoctorPaths } from "../doctor.js";
 
 const HOOK = defaultHookPath(process.cwd());
 
@@ -59,6 +60,14 @@ test("hook test: does NOT write the live ~/.ai-loadout/usage.jsonl", () => {
   runHookTest({ prompt: "a test prompt that should not touch live state", hookPath: HOOK });
   const after = existsSync(liveUsage) ? statSync(liveUsage).size : -1;
   assert.equal(after, before, "hook test must not append to the live usage.jsonl");
+});
+
+test("issue #15: defaultHookPath points at the same bundled hook doctor's drift check compares (apps/hook/dist/loadout-hook.mjs)", () => {
+  const repoRoot = resolve(process.cwd());
+  const fromHook = defaultHookPath(repoRoot);
+  const fromDoctor = defaultDoctorPaths(repoRoot).hookSource;
+  assert.equal(fromHook, fromDoctor);
+  assert.equal(fromHook, resolve(repoRoot, "apps", "hook", "dist", "loadout-hook.mjs"));
 });
 
 test("hook test: absent hook → ran:false, structured note", () => {
@@ -234,6 +243,65 @@ describe("Part A: loadout-hook.mjs project-layer support", () => {
       });
       assert.equal(r3.status, 0);
       assert.equal(r3.stdout, "");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("3. issue #13: a long summary is clipped but the ' → <path>' file pointer survives intact", () => {
+    if (!existsSync(HOOK)) return;
+    const root = mkdtempSync(join(tmpdir(), "loadout-part-a-clip-"));
+    try {
+      const globalDir = join(root, "home", ".ai-loadout");
+      const emptyWorkdir = join(root, "workspace");
+      mkdirSync(globalDir, { recursive: true });
+      mkdirSync(emptyWorkdir, { recursive: true });
+
+      // Deliberately long enough that "- <id> — <summary>" alone blows past
+      // MAX_LINE_CHARS (180) in loadout-hook.mjs — the regression clipped the
+      // WHOLE line (including the trailing " → <path>"), so the agent lost
+      // the file pointer entirely for any entry with a long id/summary.
+      const longSummary = "A".repeat(250);
+      const entryPath = "/global/deploy-release-long-entry.md";
+
+      writeFileSync(
+        join(globalDir, "index.json"),
+        JSON.stringify(
+          makeTestIndex([
+            {
+              id: "deploy-release-long-entry",
+              path: entryPath,
+              keywords: ["deploy", "release", "publish", "npm"],
+              summary: longSummary,
+            },
+          ])
+        )
+      );
+
+      const res = invokeHookRaw({
+        sandboxHome: join(root, "home"),
+        cwd: emptyWorkdir,
+        prompt: "deploy a release and publish to npm",
+      });
+      assert.equal(res.status, 0);
+      const parsed = JSON.parse(res.stdout);
+      const ctx: string = parsed.hookSpecificOutput.additionalContext;
+      const line = ctx.split("\n").find((l) => l.startsWith("- deploy-release-long-entry"));
+      assert.ok(line, "pointer line for the long-summary entry must be present");
+
+      // The " → <path>" suffix must survive WHOLE — never clipped away (#13) —
+      // even though "- id — summary" alone is far longer than MAX_LINE_CHARS.
+      assert.ok(
+        line!.endsWith(` → ${entryPath}`),
+        `expected line to end with the full, un-clipped path, got: ${line}`,
+      );
+      // The id/summary PREFIX (not the path) is what got clipped to make room.
+      const rawLine = `- deploy-release-long-entry — ${longSummary} → ${entryPath}`;
+      assert.ok(
+        line!.length < rawLine.length,
+        "expected the prefix (id — summary) to be clipped to make room for the path",
+      );
+      assert.ok(line!.includes("…"), "clipped prefix should end with an ellipsis marker");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

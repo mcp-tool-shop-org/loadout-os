@@ -14,7 +14,18 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { readFileSync, existsSync, writeFileSync, statSync, mkdirSync, openSync, closeSync, unlinkSync } from "node:fs";
+import {
+  readFileSync,
+  existsSync,
+  writeFileSync,
+  statSync,
+  mkdirSync,
+  openSync,
+  closeSync,
+  unlinkSync,
+  rmSync,
+  utimesSync,
+} from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -28,6 +39,7 @@ import {
   withFileLock,
   lockFilePathForKey,
   RefreshError,
+  LOCK_STALE_MS,
   type RefreshResult,
 } from "../refresh.js";
 import { runPostWrite } from "../hook.js";
@@ -1154,6 +1166,257 @@ test("FIX-2 Item 1: global refresh refuses with DEFAULT_STORE_REQUIRED when unco
     sbEnv.cleanup();
     sbFlag.cleanup();
     sbDecoyCwd.cleanup();
+  }
+});
+
+// ── Issue #16: residual lock and .bak compensator gaps ─────────────────────
+
+test("withFileLock (#16a): accepts multiple keys and de-dupes identical resolved paths so a repeated key cannot self-deadlock", () => {
+  const sb = makeRefreshSandbox({ valid: true });
+  try {
+    const keyA = join(sb.dir, "lock-target-a");
+    const keyB = join(sb.dir, "lock-target-b");
+
+    // Repeating keyA twice must NOT try to acquire the same lock file twice
+    // in one call (which would deadlock against itself, since the SAME
+    // process already holds it and nothing else will ever release it).
+    const value = withFileLock([keyB, keyA, keyA, keyB], () => {
+      assert.ok(existsSync(lockFilePathForKey(keyA)), "keyA lock must be held");
+      assert.ok(existsSync(lockFilePathForKey(keyB)), "keyB lock must be held");
+      return 123;
+    });
+    assert.equal(value, 123);
+    assert.equal(existsSync(lockFilePathForKey(keyA)), false, "keyA lock released after");
+    assert.equal(existsSync(lockFilePathForKey(keyB)), false, "keyB lock released after");
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test("withFileLock (#16a): a single string key still works exactly as before", () => {
+  const sb = makeRefreshSandbox({ valid: true });
+  try {
+    const key = join(sb.dir, "single-lock-target");
+    const value = withFileLock(key, () => {
+      assert.ok(existsSync(lockFilePathForKey(key)));
+      return "ok";
+    });
+    assert.equal(value, "ok");
+    assert.equal(existsSync(lockFilePathForKey(key)), false);
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test("runRefresh --fix (#16a): also locks `store`, so a concurrent holder of the store's lock blocks the run until released", async () => {
+  const sb = makeRefreshSandbox({ valid: true });
+  try {
+    // Seed topic-a-like frontmatter description so --fix has something to sync.
+    writeFileSync(
+      join(sb.storeDir, "alpha-topic.md"),
+      [
+        "---",
+        "id: alpha-topic",
+        "keywords: [alpha, scratch, refresh]",
+        "patterns: []",
+        "priority: domain",
+        "description: Authoritative alpha description",
+        "triggers:",
+        "  task: true",
+        "  plan: true",
+        "  edit: false",
+        "---",
+        "",
+        "# Alpha Topic",
+        "",
+        "A scratch topic for refresh tests.",
+      ].join("\n"),
+      "utf-8",
+    );
+
+    const storeLockPath = lockFilePathForKey(sb.storeDir);
+    const fd = openSync(storeLockPath, "wx");
+    writeFileSync(fd, `${process.pid}\n${Date.now()}\n`, "utf-8");
+    closeSync(fd);
+
+    const releaser = spawn(
+      process.execPath,
+      [
+        "-e",
+        'setTimeout(() => { try { require("node:fs").unlinkSync(process.argv[1]); } catch {} }, 300);',
+        storeLockPath,
+      ],
+      { stdio: "ignore" },
+    );
+
+    const t0 = Date.now();
+    const result = runRefresh({ store: sb.storeDir, dest: sb.destPath, fixSummaries: true });
+    const elapsed = Date.now() - t0;
+    await new Promise<void>((r) => releaser.on("close", () => r()));
+
+    assert.equal(result.wrote, true);
+    assert.ok(
+      elapsed >= 200,
+      `expected runRefresh --fix to wait for the store lock before proceeding, elapsed=${elapsed}ms`,
+    );
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test("runRefresh --snapshot-repo (#16a): also locks the snapshot repo, so a concurrent holder of its lock blocks the run until released", async () => {
+  const sb = makeRefreshSandbox({ valid: true });
+  try {
+    const snapDir = join(sb.dir, "snap-repo-lock-test");
+    mkdirSync(snapDir, { recursive: true });
+
+    const snapLockPath = lockFilePathForKey(snapDir);
+    const fd = openSync(snapLockPath, "wx");
+    writeFileSync(fd, `${process.pid}\n${Date.now()}\n`, "utf-8");
+    closeSync(fd);
+
+    const releaser = spawn(
+      process.execPath,
+      [
+        "-e",
+        'setTimeout(() => { try { require("node:fs").unlinkSync(process.argv[1]); } catch {} }, 300);',
+        snapLockPath,
+      ],
+      { stdio: "ignore" },
+    );
+
+    const t0 = Date.now();
+    const result = runRefresh({ store: sb.storeDir, dest: sb.destPath, snapshotRepo: snapDir });
+    const elapsed = Date.now() - t0;
+    await new Promise<void>((r) => releaser.on("close", () => r()));
+
+    assert.equal(result.wrote, true);
+    assert.ok(
+      elapsed >= 200,
+      `expected runRefresh --snapshot-repo to wait for the snapshot repo's lock before proceeding, elapsed=${elapsed}ms`,
+    );
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test("withFileLock (#16d): EPERM/EBUSY during stale-lock eviction is treated as still-held (not a crash) — keeps retrying until the obstruction clears", async () => {
+  const sb = makeRefreshSandbox({ valid: true });
+  try {
+    const key = join(sb.dir, "eperm-lock-target");
+    const lockPath = lockFilePathForKey(key);
+    // A DIRECTORY at the lock path: unlinkSync() on a non-empty-dir-shaped
+    // path reliably throws EPERM on Windows — a real OS-level error, not a
+    // mock — giving withFileLock's stale-eviction attempt something genuine
+    // to fail on every retry until it's removed.
+    try {
+      rmSync(lockPath, { recursive: true, force: true });
+    } catch {
+      /* ignore */
+    }
+    mkdirSync(lockPath);
+    const staleTime = new Date(Date.now() - 2 * LOCK_STALE_MS);
+    utimesSync(lockPath, staleTime, staleTime);
+
+    // After a few EPERM-and-retry cycles, remove the obstruction from a
+    // separate process — simulating the stale lock finally clearing — so the
+    // real retry path is exercised without waiting out the full LOCK_WAIT_MS.
+    const remover = spawn(
+      process.execPath,
+      [
+        "-e",
+        'setTimeout(() => { try { require("node:fs").rmSync(process.argv[1], { recursive: true, force: true }); } catch {} }, 300);',
+        lockPath,
+      ],
+      { stdio: "ignore" },
+    );
+
+    const t0 = Date.now();
+    const value = withFileLock(key, () => 99);
+    const elapsed = Date.now() - t0;
+    await new Promise<void>((r) => remover.on("close", () => r()));
+
+    assert.equal(value, 99);
+    assert.ok(
+      elapsed >= 200,
+      `expected withFileLock to retry past the EPERM obstruction rather than crash or hang indefinitely, elapsed=${elapsed}ms`,
+    );
+    assert.equal(existsSync(lockPath), false, "lock released/cleaned up after the critical section");
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test("runRefresh (#16b): restores <dest>.bak over dest when runSnapshotAndMirror throws AFTER dest was already written", () => {
+  const sb = makeRefreshSandbox({ valid: true });
+  try {
+    // 1. Seed an existing dest so the next run creates a real `.bak` compensator.
+    const first = runRefresh({ store: sb.storeDir, dest: sb.destPath });
+    assert.equal(first.wrote, true);
+    const originalDestContent = readFileSync(sb.destPath, "utf-8");
+
+    // 2. A snapshot repo that WILL commit (so dest's write + backup already
+    //    happened) but a mirror whose parent directory does not exist, so the
+    //    git step throws AFTER dest was rewritten.
+    const snapDir = join(sb.dir, "snap-16b");
+    const badMirror = join(sb.dir, "does-not-exist-parent-16b", "mirror.git");
+
+    assert.throws(
+      () =>
+        runRefresh({
+          store: sb.storeDir,
+          dest: sb.destPath,
+          snapshotRepo: snapDir,
+          mirrorRepo: badMirror,
+        }),
+      (err: unknown) => {
+        assert.ok(err instanceof RefreshError);
+        assert.equal(err.exitCode, 1);
+        return true;
+      },
+    );
+
+    // 3. dest must be restored to the ORIGINAL (pre-this-run) content, not
+    //    left as the half-applied new write the failed snapshot step followed.
+    const restoredDestContent = readFileSync(sb.destPath, "utf-8");
+    assert.equal(restoredDestContent, originalDestContent);
+    assert.ok(existsSync(`${sb.destPath}.bak`), "the .bak compensator file itself is left in place (undo discipline)");
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test("runPostWrite (#16c): falls back to <indexPath>.bak to probe `source` when the primary project index is corrupt JSON", () => {
+  const sb = makeRefreshSandbox({ valid: true });
+  try {
+    const projRoot = join(sb.dir, "proj-16c");
+    mkdirSync(projRoot, { recursive: true });
+
+    // 1. A real refresh writes a valid project index + leaves NO .bak (first write).
+    const first = runRefresh({ store: sb.storeDir, project: projRoot });
+    assert.equal(first.wrote, true);
+    const indexPath = projectDest(projRoot);
+
+    // 2. A second refresh (content differs via `generated` timestamp) creates
+    //    the `.bak` compensator with the FIRST run's valid content.
+    const second = runRefresh({ store: sb.storeDir, project: projRoot });
+    assert.equal(second.wrote, true);
+    assert.ok(second.backupPath && existsSync(second.backupPath));
+
+    // 3. Corrupt the PRIMARY index in place (simulating a crash mid-write);
+    //    the .bak (from step 2) stays a valid, parseable index.
+    writeFileSync(indexPath, "{ not json", "utf-8");
+
+    // 4. post-write for a file inside the store must still match the store —
+    //    by falling back to `<indexPath>.bak` to recover `source` — rather
+    //    than silently treating the edit as outside any known store.
+    const res = runPostWrite({
+      project: projRoot,
+      filePath: join(sb.storeDir, "alpha-topic.md"),
+    });
+    assert.equal(res.matchedStore, true, "must fall back to <indexPath>.bak to resolve the store and match");
+  } finally {
+    sb.cleanup();
   }
 });
 

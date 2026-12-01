@@ -214,17 +214,11 @@ export function lockFilePathForKey(lockKey: string): string {
 }
 
 /**
- * Execute `fn` while holding an exclusive atomic OS lockfile (`wx`) keyed to `lockKey`.
- * Prevents overlapping async `refresh` / `post-write` runs from racing on `index.json`
- * or git history snapshots (F-07 / Q3-4).
+ * Acquire ONE exclusive atomic OS lockfile (`wx`) keyed to `lockKey`, retrying
+ * (with stale-lock eviction) until `deadline`. Internal helper for `withFileLock`.
  */
-export function withFileLock<T>(
-  lockKey: string,
-  fn: () => T,
-  waitMs: number = LOCK_WAIT_MS,
-): T {
+function acquireOneLock(lockKey: string, deadline: number): { lockPath: string; fd: number } {
   const lockPath = lockFilePathForKey(lockKey);
-  const deadline = Date.now() + Math.max(waitMs, LOCK_WAIT_MS);
   let acquiredFd: number | null = null;
 
   while (Date.now() < deadline) {
@@ -237,17 +231,29 @@ export function withFileLock<T>(
       if (code !== "EEXIST") {
         throw err;
       }
-      // Check if existing lock is stale
+      // Check if the existing lock is stale and try to evict it.
+      let evicted = false;
       try {
         const st = statSync(lockPath);
         if (Date.now() - st.mtimeMs > LOCK_STALE_MS) {
           unlinkSync(lockPath);
+          evicted = true;
+        }
+      } catch (evictErr) {
+        const evictCode = (evictErr as NodeJS.ErrnoException).code;
+        if (evictCode === "EPERM" || evictCode === "EBUSY") {
+          // #16d: Windows can throw EPERM/EBUSY from statSync/unlinkSync when
+          // the stale lock file is mid-delete/mid-rename by another process
+          // (e.g. AV scanner, or the other process releasing it right now).
+          // Treat the lock as still held rather than crashing the wait loop —
+          // fall through to sleep + retry below until `waitMs` expires.
+        } else {
+          // ENOENT etc: the lock file disappeared between our EEXIST and this
+          // check — it was just released by another process; retry now.
           continue;
         }
-      } catch {
-        // Lock was just released by another process
-        continue;
       }
+      if (evicted) continue;
       sleepSync(40);
     }
   }
@@ -259,19 +265,56 @@ export function withFileLock<T>(
       2,
     );
   }
+  return { lockPath, fd: acquiredFd };
+}
 
+/**
+ * Execute `fn` while holding exclusive atomic OS lockfile(s) (`wx`) keyed to
+ * `lockKeys`. Prevents overlapping async `refresh` / `post-write` runs from
+ * racing on `index.json` or git history snapshots (F-07 / Q3-4).
+ *
+ * `lockKeys` may be a single key or several (#16a): a `refresh` run that
+ * touches more than one shared path (`dest`, plus `store` under `--fix`,
+ * plus `--snapshot-repo`) locks ALL of them for the duration, so a second
+ * concurrent run with a *different* `--dest` but an overlapping `store` /
+ * `--snapshot-repo` cannot interleave `MEMORY.md` rewrites or git commits
+ * with the first run. Resolved paths are de-duplicated and sorted into one
+ * deterministic order before acquiring, so two runs locking the same set of
+ * paths (passed in any order) always acquire them in the SAME order —
+ * preventing a lock-ordering deadlock between them.
+ */
+export function withFileLock<T>(
+  lockKeys: string | string[],
+  fn: () => T,
+  waitMs: number = LOCK_WAIT_MS,
+): T {
+  const rawKeys = Array.isArray(lockKeys) ? lockKeys : [lockKeys];
+  const sortedKeys = Array.from(
+    new Set(
+      rawKeys.map((k) => (process.platform === "win32" ? resolve(k).toLowerCase() : resolve(k))),
+    ),
+  ).sort();
+
+  const deadline = Date.now() + Math.max(waitMs, LOCK_WAIT_MS);
+  const held: { lockPath: string; fd: number }[] = [];
   try {
+    for (const key of sortedKeys) {
+      held.push(acquireOneLock(key, deadline));
+    }
     return fn();
   } finally {
-    try {
-      closeSync(acquiredFd);
-    } catch {
-      /* ignore */
-    }
-    try {
-      unlinkSync(lockPath);
-    } catch {
-      /* ignore */
+    // Release in reverse-acquisition order (LIFO), best-effort.
+    for (const { lockPath, fd } of held.reverse()) {
+      try {
+        closeSync(fd);
+      } catch {
+        /* ignore */
+      }
+      try {
+        unlinkSync(lockPath);
+      } catch {
+        /* ignore */
+      }
     }
   }
 }
@@ -601,8 +644,17 @@ export function runRefresh(opts: RefreshOptions): RefreshResult {
       ? Math.max(LOCK_WAIT_MS, opts.gitTimeoutMs + 5_000)
       : LOCK_WAIT_MS;
 
+  // #16a: lock `dest` ALWAYS, plus `store` when `--fix` will rewrite MEMORY.md
+  // in place, plus `--snapshot-repo` when a git snapshot/mirror push will run
+  // against it — so two concurrent `refresh`/`post-write` runs that share a
+  // store or snapshot repo (even with different `--dest` paths) cannot
+  // interleave writes. withFileLock sorts + de-dupes these deterministically.
+  const lockKeys = [dest];
+  if (opts.fixSummaries) lockKeys.push(store);
+  if (opts.snapshotRepo) lockKeys.push(resolve(opts.snapshotRepo));
+
   return withFileLock(
-    dest,
+    lockKeys,
     () => {
     // ── precondition: store + MEMORY.md present (exit 2 when missing) ──
     const memoryMd = join(store, "MEMORY.md");
@@ -766,13 +818,29 @@ export function runRefresh(opts: RefreshOptions): RefreshResult {
     // ── (e) Optional git snapshot & bare mirror push (F-10 / F-21 / F-31) ──
     let snapshot: SnapshotResult | undefined;
     if (opts.snapshotRepo) {
-      snapshot = runSnapshotAndMirror({
-        storeDir: store,
-        snapshotRepo: opts.snapshotRepo,
-        mirrorRepo: opts.mirrorRepo,
-        note: opts.note,
-        timeoutMs: opts.gitTimeoutMs,
-      });
+      try {
+        snapshot = runSnapshotAndMirror({
+          storeDir: store,
+          snapshotRepo: opts.snapshotRepo,
+          mirrorRepo: opts.mirrorRepo,
+          note: opts.note,
+          timeoutMs: opts.gitTimeoutMs,
+        });
+      } catch (e) {
+        // #16b: `dest` was already written above (rename succeeded) by the
+        // time a snapshot/mirror git step fails — restore it from `<dest>.bak`
+        // (best-effort compensator) so a failed snapshot never leaves a
+        // half-applied refresh live, matching the existing `.bak` rollback
+        // discipline used for a mid-write crash.
+        if (backupPath && existsSync(backupPath)) {
+          try {
+            copyFileSync(backupPath, dest);
+          } catch {
+            /* best-effort restore */
+          }
+        }
+        throw e;
+      }
     }
 
     return {

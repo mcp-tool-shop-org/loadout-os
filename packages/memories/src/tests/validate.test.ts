@@ -159,6 +159,38 @@ describe("validateMemory", () => {
     }
   });
 
+  // Issue #14: MEMORY.md frontmatter holding ONLY opt-in keys (enforce_limits,
+  // max_lines, max_bytes) with NO `name:`/`id:` must still opt the store in —
+  // parseFrontmatter previously returned `frontmatter: null` whenever name/id
+  // were both absent, silently dropping these keys (resolveStoreLimitOptIn
+  // read them via `frontmatter?.metadata`, which was undefined in that case).
+  it("opts a store in to MEMORY_LIMIT_EXCEEDED as an error via frontmatter holding ONLY opt-in keys — no name, no id (#14)", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "loadout-limit-noname-"));
+    try {
+      const lines181 = Array.from({ length: 181 }, (_, i) => `# Line ${i + 1}`).join("\n");
+      const memPath = join(tmp, "MEMORY.md");
+
+      // Frontmatter carries no `name:` and no `id:` — only the opt-in keys.
+      const fmOptInNoNameNoId = [
+        "---",
+        "enforce_limits: true",
+        "max_lines: 50",
+        "---",
+        lines181,
+      ].join("\n");
+      writeFileSync(memPath, fmOptInNoNameNoId, "utf-8");
+
+      const issues = validateMemory(analyzeMemoryMd(memPath));
+      const err = issues.find((i) => i.code === "MEMORY_LIMIT_EXCEEDED");
+      assert.ok(err, "nameless/idless frontmatter opt-in keys must still be read");
+      assert.equal(err.severity, "error");
+      // max_lines: 50 from the nameless frontmatter must be the effective threshold.
+      assert.match(err.message, /limit 50/);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   it("ID_TOO_LONG respects idSource ('title' vs 'name') when frontmatter has no explicit id: (#19)", () => {
     const tmp = mkdtempSync(join(tmpdir(), "loadout-val-idsource-"));
     try {

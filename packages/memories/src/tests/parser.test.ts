@@ -345,4 +345,83 @@ Full frame in [user profile](user_profile.md).
       rmSync(tmp, { recursive: true, force: true });
     }
   });
+
+  // #22 item 1: a backticked token sitting after the FINAL arrow in the hook
+  // text (not a genuine arrow-ref target) must not steal the ref away from
+  // the leading link, while the MEM-B12 shape (backticked arrow target that
+  // IS a .md path) must still win.
+  it("keeps the link branch when the hook text ends with a backticked non-.md token, but still lets a backticked .md arrow target override (MEM-B12 + #22)", () => {
+    const table: Array<{ line: string; path: string; description: string }> = [
+      {
+        line: "- [Loop](loop.md) — teach → `verify`",
+        path: "loop.md",
+        description: "teach → `verify`",
+      },
+      {
+        line: "- [Loop](loop.md) — teach → apply → `verify`",
+        path: "loop.md",
+        description: "teach → apply → `verify`",
+      },
+      // MEM-B12 shape still overrides: backticked target itself looks like a .md path.
+      {
+        line: "- [Old](old.md) Topic — desc → `memory/topic.md`",
+        path: "memory/topic.md",
+        description: "desc",
+      },
+    ];
+    for (const c of table) {
+      const { refs } = parseMemoryMd(`## Active\n${c.line}\n`);
+      assert.equal(refs.length, 1, `expected 1 ref for: ${c.line}`);
+      assert.equal(refs[0].path, c.path, `path mismatch for: ${c.line}`);
+      assert.equal(refs[0].description, c.description, `description mismatch for: ${c.line}`);
+    }
+  });
+
+  // #22 item 2: a leading status marker/emoji outside the bold wrapper.
+  it("accepts a leading status marker OUTSIDE the bold wrapper (#22)", () => {
+    const content = "- ⭐ **[Loop](loop.md)** — hook\n";
+    const { refs } = parseMemoryMd(content);
+    assert.equal(refs.length, 1);
+    assert.equal(refs[0].path, "loop.md");
+    assert.equal(refs[0].name, "Loop");
+    assert.equal(refs[0].description, "hook");
+  });
+
+  // #22 item 3: nested brackets in link text, and link text with no
+  // alphanumerics at all — both must parse cleanly instead of being dropped.
+  it("parses link text with nested brackets and link text with no alphanumerics (#22)", () => {
+    const nested = parseMemoryMd("- [Loop [v2]](loop.md) — hook\n");
+    assert.equal(nested.refs.length, 1);
+    assert.equal(nested.refs[0].name, "Loop [v2]");
+    assert.equal(nested.refs[0].path, "loop.md");
+    assert.equal(nested.refs[0].description, "hook");
+
+    // Link text with no alphanumerics at all (and no em-dash/hyphen/colon
+    // separator inside it, so splitNameDesc doesn't carve it up further).
+    const noAlnum = parseMemoryMd("- [?!](loop.md) — hook\n");
+    assert.equal(noAlnum.refs.length, 1);
+    assert.equal(noAlnum.refs[0].name, "?!");
+    assert.equal(noAlnum.refs[0].path, "loop.md");
+    assert.equal(noAlnum.refs[0].description, "hook");
+  });
+
+  // #22 item 4 / item 9: `#` fragment boundary behavior.
+  it("handles `#` fragments: loop.md#sec resolves cleanly, notes.txt#sec.md is rejected (#22)", () => {
+    const { refs: withFragment } = parseMemoryMd(
+      "- [Loop](loop.md#sec) — teach → verify\n",
+    );
+    assert.equal(withFragment.length, 1);
+    assert.equal(withFragment[0].path, "loop.md");
+    assert.equal(withFragment[0].name, "Loop");
+    assert.equal(withFragment[0].description, "teach → verify");
+
+    const { refs: wrongExtension } = parseMemoryMd(
+      "- [Notes](notes.txt#sec.md) — hook\n",
+    );
+    assert.equal(
+      wrongExtension.length,
+      0,
+      `expected no refs, got ${JSON.stringify(wrongExtension.map((r) => r.path))}`,
+    );
+  });
 });
