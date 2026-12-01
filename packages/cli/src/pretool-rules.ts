@@ -847,8 +847,14 @@ export function textMentionsMemoryStorePath(
 // #25 P2.5: Expanded Python/Node write calls including nested parens inside `open(...)`,
 // `shutil.copy|move`, `os.replace|remove|unlink|rename`, `Path.unlink|rename|replace|write_bytes|write_text`,
 // and `fs.unlink|unlinkSync|copyFile|copyFileSync|rename|renameSync|rm|rmSync|truncate|truncateSync`.
+// #28 FN-1: Content inside `open(...)` before the mode argument may itself contain up to two levels of
+// nested parens (e.g. `open(str(Path('<store>/MEMORY.md')), 'w')`).
+// #28 FN-2: The `open(...)` content and the comma/mode-string run-up are allowed to span `\r\n` so a
+// multi-line call (e.g. a heredoc or `-c` string broken across lines) is still matched.
+// #28 FN-4: `Path(...).open('w')` (and other receiver-style `.open(<mode>)` calls where the mode is the
+// first and only argument, i.e. no leading filename arg / comma) is matched via a dedicated alternative.
 const INLINE_SCRIPT_WRITE_CALL_RE =
-  /\bopen\s*\((?:[^();\r\n]|\([^();\r\n]*\)){1,240}?,\s*(?:mode\s*=\s*)?['"](?:[wax+]|r\+[b]*)[b+]*['"]|\.(?:write_text|write_bytes|unlink|rename|replace)\s*\(|\bshutil\s*\.\s*(?:copy|copy2|copyfile|copytree|move|rmtree)\s*\(|\bos\s*\.\s*(?:replace|remove|unlink|rename|renames)\s*\(|\b(?:fs|fsp|fsPromises)\s*\.\s*(?:writeFile|writeFileSync|appendFile|appendFileSync|createWriteStream|unlink|unlinkSync|copyFile|copyFileSync|cp|cpSync|rename|renameSync|rm|rmSync|truncate|truncateSync)\s*\(|\b(?:writeFile|writeFileSync|appendFile|appendFileSync|createWriteStream|unlinkSync|copyFileSync|renameSync|rmSync)\s*\(/i;
+  /\bopen\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\)){1,240}?,\s*(?:mode\s*=\s*)?['"](?:[wax+]|r\+[b]*)[b+]*['"]|\.\s*open\s*\(\s*(?:mode\s*=\s*)?['"](?:[wax+]|r\+[b]*)[b+]*['"]|\.(?:write_text|write_bytes|unlink|rename|replace)\s*\(|\bshutil\s*\.\s*(?:copy|copy2|copyfile|copytree|move|rmtree)\s*\(|\bos\s*\.\s*(?:replace|remove|unlink|rename|renames)\s*\(|\b(?:fs|fsp|fsPromises)\s*\.\s*(?:writeFile|writeFileSync|appendFile|appendFileSync|createWriteStream|unlink|unlinkSync|copyFile|copyFileSync|cp|cpSync|rename|renameSync|rm|rmSync|truncate|truncateSync)\s*\(|\b(?:writeFile|writeFileSync|appendFile|appendFileSync|createWriteStream|unlinkSync|copyFileSync|renameSync|rmSync)\s*\(/i;
 
 const POWERSHELL_WRITE_RE =
   /\b(?:Set-Content|Add-Content|Out-File|Remove-Item|Copy-Item|Move-Item|Rename-Item|New-Item|Clear-Content|sc|ac|ri|del|erase)\b|\[System\.IO\.File\]\s*::\s*(?:WriteAllText|WriteAllLines|WriteAllBytes|AppendAllText|Copy|Move|Delete|Replace)/i;
@@ -1050,8 +1056,14 @@ function advanceCwdTracker(
   if (seg.tokens.length === 0) return;
   const cmd = seg.tokens[0];
   if (cmd === "popd") {
+    // #28 FN-8: Real bash/`popd` on an empty directory stack errors ("directory stack empty") and
+    // leaves the current directory unchanged — it must NOT reset the tracked cwd back to the
+    // original start directory (`cd <store>; popd; rm BOARD.md` still runs `rm` inside the store).
+    if (tracker.stack.length === 0) {
+      return;
+    }
     tracker.previous = tracker.current;
-    tracker.current = tracker.stack.pop() ?? initialCwd;
+    tracker.current = tracker.stack.pop()!;
     return;
   }
   if (cmd === "cd") {
@@ -1120,8 +1132,10 @@ function inlineScriptWritesToStore(
 
     // 1. `open(<arg1>, <write-mode>)`
     if (/^open\b/i.test(matchText)) {
+      // #28 FN-1: Allow up to two levels of wrapper calls (e.g. `open(str(Path('<path>')), 'w')`)
+      // between `open(` and the string-literal path argument.
       const openLit = matchText.match(
-        /^open\s*\(\s*(?:str\s*\(\s*|Path\s*\(\s*)?(['"])([^'"\n]+)\1\s*\)?\s*,/i,
+        /^open\s*\(\s*(?:(?:str|Path|os\.fspath)\s*\(\s*){0,2}(['"])([^'"\n]+)\1\s*\)*\s*,/i,
       );
       if (!openLit) return true;
       const target = openLit[2]!;
@@ -1202,28 +1216,30 @@ function inlineScriptWritesToStore(
   return inspectedCount === 0;
 }
 
+// #28 FN-5: `dump` removed — a script that "dumps" data can just as plausibly write/overwrite its
+// target as read it, so an unverifiable (missing on-disk) script named e.g. `dump.py` is no longer
+// presumed read-only by name alone.
 const READONLY_SCRIPT_NAME_RE =
-  /(?:^|[/\\_-])(?:count|check|validate|lint|inspect|verify|analyze|report|stats|list|show|scan|audit|read|get|find|search|dump|parse|diff|status|health)(?:$|[_.-])/i;
+  /(?:^|[/\\_-])(?:count|check|validate|lint|inspect|verify|analyze|report|stats|list|show|scan|audit|read|get|find|search|parse|diff|status|health)(?:$|[_.-])/i;
 const MUTATING_SCRIPT_NAME_RE =
   /(?:^|[/\\_-])(?:mutate|write|edit|delete|remove|rm|patch|update|overwrite|wipe|clean|clear|truncate|modify|rewrite|fix|create|add|insert|append|drop|reset|mv|move|copy|cp)(?:$|[_.-])/i;
 
 /**
- * FP-MSW-2: Determine whether a script file invocation (`python <script> <store>` or `node <script> <store>`)
- * is read-only.
+ * FP-MSW-2 & #28 FN-3/FN-5: Determine whether a script file invocation (`python <script> <store>` or
+ * `node <script> <store>`) is read-only.
+ *
+ * On-disk script content is always inspected first and wins over `--check` / `--dry-run` / `--read-only`
+ * flags (#28 FN-3: `python mutate.py --check <store>/BOARD.md` must not be waved through on the flag
+ * alone). When the script cannot be read from disk, a name that matches the mutating-verb list is never
+ * treated as read-only — even with one of those flags present — and only otherwise do the flags grant
+ * read-only status. Failing all of that, an unverifiable script defaults to "not read-only" (block)
+ * unless its name unambiguously matches the read-only-verb list (#28 FN-5).
  */
 function isReadOnlyScriptInvocation(
   scriptArg: string,
   allArgs: string[],
   effectiveCwd: string,
 ): boolean {
-  if (
-    allArgs.includes("--dry-run") ||
-    allArgs.includes("--check") ||
-    allArgs.includes("--read-only")
-  ) {
-    return true;
-  }
-
   const resolvedScript = isAbsolute(scriptArg)
     ? scriptArg
     : resolve(effectiveCwd || process.cwd(), scriptArg);
@@ -1232,25 +1248,59 @@ function isReadOnlyScriptInvocation(
       const content = readFileSync(resolvedScript, "utf-8");
       return !INLINE_SCRIPT_WRITE_CALL_RE.test(content);
     } catch {
-      /* fall through to name heuristic */
+      /* fall through to name/flag heuristics */
     }
   }
 
   const base = scriptArg.replace(/\\/g, "/").split("/").pop() ?? "";
+  if (MUTATING_SCRIPT_NAME_RE.test(base)) {
+    return false;
+  }
+
   if (
-    READONLY_SCRIPT_NAME_RE.test(base) &&
-    !MUTATING_SCRIPT_NAME_RE.test(base)
+    allArgs.includes("--dry-run") ||
+    allArgs.includes("--check") ||
+    allArgs.includes("--read-only")
   ) {
     return true;
   }
-  return false;
+
+  return READONLY_SCRIPT_NAME_RE.test(base);
 }
 
 const POWERSHELL_NON_COPY_WRITE_RE =
   /\b(?:Set-Content|Add-Content|Out-File|Remove-Item|Move-Item|Rename-Item|New-Item|Clear-Content|sc|ac|ri|del|erase)\b|\[System\.IO\.File\]\s*::\s*(?:WriteAllText|WriteAllLines|WriteAllBytes|AppendAllText|Move|Delete|Replace)/i;
 
 /**
- * FP-MSW-3: Inspect PowerShell script text for writes to a memory store while allowing
+ * #28 FN-7: Scan `$name = '<literal>'` / `$name = "<literal>"` assignments anywhere in the script and
+ * return a map of lower-cased variable name -> last-assigned string literal, so a destination like
+ * `Copy-Item src.txt $dest` can be resolved back to the store path `$dest` was assigned.
+ */
+function extractPowershellVarAssignments(psText: string): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const m of psText.matchAll(/\$([A-Za-z_]\w*)\s*=\s*(['"])([^'"\n]+)\2/g)) {
+    map.set(m[1]!.toLowerCase(), m[3]!);
+  }
+  return map;
+}
+
+/**
+ * #28 FN-7: Resolve a (possibly quoted) token to its literal value, substituting a bare `$varName`
+ * reference with its last-assigned string literal from `varMap` when known. Leaves the token
+ * unresolved (as-is) when it is not a simple `$varName` or no matching assignment was found, so
+ * unverifiable variables keep their prior (non-blocking) behavior.
+ */
+function resolvePowershellValue(token: string, varMap: Map<string, string>): string {
+  const stripped = token.replace(/^['"]|['"]$/g, "");
+  const varMatch = stripped.match(/^\$([A-Za-z_]\w*)$/);
+  if (varMatch) {
+    return varMap.get(varMatch[1]!.toLowerCase()) ?? stripped;
+  }
+  return stripped;
+}
+
+/**
+ * FP-MSW-3 & #28 FN-6/FN-7: Inspect PowerShell script text for writes to a memory store while allowing
  * `Copy-Item` / `[System.IO.File]::Copy` from a memory store to a non-store destination.
  */
 function powershellScriptWritesToStore(
@@ -1263,67 +1313,121 @@ function powershellScriptWritesToStore(
     return false;
   }
 
-  const stmts = psText
-    .split(/[;\r\n|]+/)
+  const varMap = extractPowershellVarAssignments(psText);
+
+  // #28 FN-6: Split into `;`/newline-separated pipeline chains first, then into `|`-separated stages
+  // within each chain, so a mutating cmdlet fed via pipeline (e.g. `Get-Item '<store>/x' | Remove-Item`)
+  // can still be matched against the store mention carried by an earlier stage of the SAME chain.
+  const chains = psText
+    .split(/[\r\n;]+/)
     .map((s) => s.trim())
     .filter(Boolean);
 
-  for (const stmt of stmts) {
-    // 1. Check redirection `>` / `>>` in this statement
-    for (const rm of stmt.matchAll(/(?:^|[^-])>{1,2}\s*(['"]?[^'"\s;|]+['"]?)/g)) {
-      const target = (rm[1] ?? "").replace(/^['"]|['"]$/g, "");
-      if (!target || isStore(target) || mentionsStore(target)) {
-        return true;
-      }
-    }
+  for (const chain of chains) {
+    const chainMentionsStore = mentionsStore(chain);
+    const stages = chain
+      .split("|")
+      .map((s) => s.trim())
+      .filter(Boolean);
 
-    // 2. Check non-copy mutating cmdlets / .NET calls
-    if (POWERSHELL_NON_COPY_WRITE_RE.test(stmt)) {
-      if (mentionsStore(stmt)) return true;
-      const withoutEnvVars = stmt.replace(/\$env:[A-Za-z_]\w*/gi, "");
-      if (/\$[A-Za-z_]\w*/.test(withoutEnvVars)) return true;
-    }
-
-    // 3. Check `Copy-Item` (allow when copying FROM store TO an explicit non-store destination)
-    if (/\bCopy-Item\b/i.test(stmt)) {
-      const destNamed = stmt.match(
-        /(?:^|\s)-(?:Destination|Dest)\s+(['"][^'"]+['"]|\S+)/i,
-      );
-      if (destNamed) {
-        const dest = destNamed[1]!.replace(/^['"]|['"]$/g, "");
-        if (isStore(dest) || mentionsStore(dest)) return true;
-        continue;
-      }
-      const tokens = stmt.match(/'[^']*'|"[^"]*"|\S+/g) ?? [];
-      const copyIdx = tokens.findIndex((t) => /^Copy-Item$/i.test(t));
-      const pathArgs: string[] = [];
-      for (let i = copyIdx + 1; i < tokens.length; i++) {
-        const tok = tokens[i]!;
-        if (/^-(?:Path|LiteralPath)$/i.test(tok)) {
-          if (tokens[i + 1]) pathArgs.push(tokens[++i]!.replace(/^['"]|['"]$/g, ""));
-        } else if (/^-(?:Filter|Include|Exclude|ErrorAction|WarningAction)$/i.test(tok)) {
-          i++;
-        } else if (tok.startsWith("-")) {
-          continue;
-        } else {
-          pathArgs.push(tok.replace(/^['"]|['"]$/g, ""));
+    for (const stmt of stages) {
+      // 1. Check redirection `>` / `>>` in this stage
+      for (const rm of stmt.matchAll(/(?:^|[^-])>{1,2}\s*(['"]?[^'"\s;|]+['"]?)/g)) {
+        const target = (rm[1] ?? "").replace(/^['"]|['"]$/g, "");
+        if (!target || isStore(target) || mentionsStore(target)) {
+          return true;
         }
       }
-      if (pathArgs.length < 2) return true;
-      const dest = pathArgs[pathArgs.length - 1]!;
-      if (isStore(dest) || mentionsStore(dest)) return true;
-      continue;
-    }
 
-    // 4. Check `[System.IO.File]::Copy(src, dst)`
-    if (/\[System\.IO\.File\]\s*::\s*Copy\b/i.test(stmt)) {
-      const m = stmt.match(
-        /\[System\.IO\.File\]\s*::\s*Copy\s*\(\s*(['"])([^'"\n]+)\1\s*,\s*(['"])([^'"\n]+)\3/i,
-      );
-      if (!m) return true;
-      const dst = m[4]!;
-      if (isStore(dst) || mentionsStore(dst)) return true;
-      continue;
+      // 2. Check non-copy mutating cmdlets / .NET calls
+      if (POWERSHELL_NON_COPY_WRITE_RE.test(stmt)) {
+        if (mentionsStore(stmt)) return true;
+        const withoutEnvVars = stmt.replace(/\$env:[A-Za-z_]\w*/gi, "");
+        if (/\$[A-Za-z_]\w*/.test(withoutEnvVars)) return true;
+
+        // #28 FN-6: A bare mutating cmdlet with no explicit positional target (relying on the
+        // object piped in from an earlier stage, e.g. `... | Remove-Item`) inherits the store
+        // mention of its pipeline chain. Skip common value-taking parameters (e.g. `-ErrorAction
+        // SilentlyContinue`) so their option values are not mistaken for a positional path target.
+        const cmdletMatch = stmt.match(POWERSHELL_NON_COPY_WRITE_RE);
+        const restAfterCmdlet = cmdletMatch
+          ? stmt.slice((cmdletMatch.index ?? 0) + cmdletMatch[0].length).trim()
+          : "";
+        const restTokens = restAfterCmdlet.match(/'[^']*'|"[^"]*"|\S+/g) ?? [];
+        const positionalAfterCmdlet: string[] = [];
+        for (let i = 0; i < restTokens.length; i++) {
+          const tok = restTokens[i]!;
+          if (
+            /^-(?:ErrorAction|WarningAction|InformationAction|Encoding|Filter|Include|Exclude|OutVariable|PipelineVariable|ea|wa)$/i.test(
+              tok,
+            )
+          ) {
+            i++;
+          } else if (tok.startsWith("-")) {
+            continue;
+          } else {
+            positionalAfterCmdlet.push(tok);
+          }
+        }
+        if (positionalAfterCmdlet.length === 0 && chainMentionsStore) {
+          return true;
+        }
+      }
+
+      // 3. Check `Copy-Item` (allow when copying FROM store TO an explicit non-store destination)
+      if (/\bCopy-Item\b/i.test(stmt)) {
+        const destNamed = stmt.match(
+          /(?:^|\s)-(?:Destination|Dest)\s+(['"][^'"]+['"]|\S+)/i,
+        );
+        if (destNamed) {
+          // #28 FN-7: Resolve a `-Destination $var` reference back to its assigned literal;
+          // block if it resolves to a store OR still contains an unresolved non-env `$variable`.
+          const dest = resolvePowershellValue(destNamed[1]!, varMap);
+          const destNoEnv = dest.replace(/\$env:[A-Za-z_]\w*/gi, "");
+          if (isStore(dest) || mentionsStore(dest) || /\$[A-Za-z_]\w*/.test(destNoEnv)) {
+            return true;
+          }
+          continue;
+        }
+        const tokens = stmt.match(/'[^']*'|"[^"]*"|\S+/g) ?? [];
+        const copyIdx = tokens.findIndex((t) => /^Copy-Item$/i.test(t));
+        const pathArgs: string[] = [];
+        for (let i = copyIdx + 1; i < tokens.length; i++) {
+          const tok = tokens[i]!;
+          if (/^-(?:Path|LiteralPath)$/i.test(tok)) {
+            if (tokens[i + 1]) pathArgs.push(tokens[++i]!.replace(/^['"]|['"]$/g, ""));
+          } else if (/^-(?:Filter|Include|Exclude|ErrorAction|WarningAction)$/i.test(tok)) {
+            i++;
+          } else if (tok.startsWith("-")) {
+            continue;
+          } else {
+            pathArgs.push(tok.replace(/^['"]|['"]$/g, ""));
+          }
+        }
+        if (pathArgs.length < 2) return true;
+        // #28 FN-7: Resolve a positional `Copy-Item src $dest` destination back to its assigned literal;
+        // block if it resolves to a store OR still contains an unresolved non-env `$variable`.
+        const dest = resolvePowershellValue(pathArgs[pathArgs.length - 1]!, varMap);
+        const destNoEnv = dest.replace(/\$env:[A-Za-z_]\w*/gi, "");
+        if (isStore(dest) || mentionsStore(dest) || /\$[A-Za-z_]\w*/.test(destNoEnv)) {
+          return true;
+        }
+        continue;
+      }
+
+      // 4. Check `[System.IO.File]::Copy(src, dst)`
+      if (/\[System\.IO\.File\]\s*::\s*Copy\b/i.test(stmt)) {
+        const m = stmt.match(
+          /\[System\.IO\.File\]\s*::\s*Copy\s*\(\s*(['"])([^'"\n]+)\1\s*,\s*(['"])([^'"\n]+)\3/i,
+        );
+        if (!m) return true;
+        const dst = resolvePowershellValue(m[4]!, varMap);
+        const dstNoEnv = dst.replace(/\$env:[A-Za-z_]\w*/gi, "");
+        if (isStore(dst) || mentionsStore(dst) || /\$[A-Za-z_]\w*/.test(dstNoEnv)) {
+          return true;
+        }
+        continue;
+      }
     }
   }
 
