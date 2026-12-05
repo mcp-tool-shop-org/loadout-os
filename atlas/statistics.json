@@ -49,7 +49,7 @@
       "confidence": "low",
       "highWater": null,
       "name": "cli",
-      "qualifyingSourceCommits": 15,
+      "qualifyingSourceCommits": 17,
       "rebaseline": null
     },
     {
@@ -65,7 +65,7 @@
       "confidence": "low",
       "highWater": null,
       "name": "hook",
-      "qualifyingSourceCommits": 5,
+      "qualifyingSourceCommits": 6,
       "rebaseline": null
     },
     {
@@ -86,7 +86,7 @@
       "confidence": "low",
       "highWater": null,
       "name": "kernel",
-      "qualifyingSourceCommits": 7,
+      "qualifyingSourceCommits": 9,
       "rebaseline": null
     },
     {
@@ -104,7 +104,7 @@
       "confidence": "low",
       "highWater": null,
       "name": "memories",
-      "qualifyingSourceCommits": 12,
+      "qualifyingSourceCommits": 15,
       "rebaseline": null
     },
     {
@@ -187,8 +187,13 @@
         "path": ".gitignore"
       },
       {
-        "commits": 14,
-        "lines": 613,
+        "commits": 1,
+        "lines": 131,
+        "path": ".polyglot-pins.json"
+      },
+      {
+        "commits": 16,
+        "lines": 1320,
         "path": "CHANGELOG.md"
       },
       {
@@ -197,28 +202,28 @@
         "path": "LICENSE"
       },
       {
-        "commits": 4,
-        "lines": 292,
+        "commits": 5,
+        "lines": 409,
         "path": "README.es.md"
       },
       {
-        "commits": 4,
-        "lines": 292,
+        "commits": 5,
+        "lines": 403,
         "path": "README.fr.md"
       },
       {
-        "commits": 4,
-        "lines": 286,
+        "commits": 5,
+        "lines": 393,
         "path": "README.hi.md"
       },
       {
-        "commits": 5,
-        "lines": 288,
+        "commits": 6,
+        "lines": 409,
         "path": "README.it.md"
       },
       {
-        "commits": 4,
-        "lines": 278,
+        "commits": 5,
+        "lines": 391,
         "path": "README.ja.md"
       },
       {
@@ -227,13 +232,13 @@
         "path": "README.md"
       },
       {
-        "commits": 5,
-        "lines": 266,
+        "commits": 6,
+        "lines": 373,
         "path": "README.pt-BR.md"
       },
       {
-        "commits": 4,
-        "lines": 300,
+        "commits": 5,
+        "lines": 415,
         "path": "README.zh.md"
       },
       {
@@ -262,8 +267,8 @@
         "path": "apps/hook/esbuild.config.mjs"
       },
       {
-        "commits": 6,
-        "lines": 476,
+        "commits": 7,
+        "lines": 489,
         "path": "apps/hook/loadout-hook.mjs"
       },
       {
@@ -278,7 +283,7 @@
       },
       {
         "commits": 8,
-        "lines": 489,
+        "lines": 488,
         "path": "atlas/README.md"
       },
       {
@@ -288,7 +293,7 @@
       },
       {
         "commits": 8,
-        "lines": 2000,
+        "lines": 2001,
         "path": "atlas/page.json"
       },
       {
@@ -298,7 +303,7 @@
       },
       {
         "commits": 8,
-        "lines": 24349,
+        "lines": 23184,
         "path": "atlas/structure.json"
       },
       {
@@ -312,18 +317,18 @@
         "path": "logo.png"
       },
       {
-        "commits": 13,
-        "lines": 1529,
+        "commits": 17,
+        "lines": 4431,
         "path": "package-lock.json"
       },
       {
-        "commits": 6,
-        "lines": 40,
+        "commits": 7,
+        "lines": 42,
         "path": "package.json"
       },
       {
-        "commits": 4,
-        "lines": 132,
+        "commits": 5,
+        "lines": 134,
         "path": "packages/cli/CHANGELOG.md"
       },
       {
@@ -342,8 +347,8 @@
         "path": "packages/cli/esbuild.config.mjs"
       },
       {
-        "commits": 11,
-        "lines": 88,
+        "commits": 13,
+        "lines": 174,
         "path": "packages/cli/package.json"
       },
       {
@@ -367,33 +372,33 @@
         "path": "packages/cli/src/doctor.ts"
       },
       {
-        "commits": 7,
-        "lines": 478,
+        "commits": 8,
+        "lines": 480,
         "path": "packages/cli/src/help.ts"
       },
       {
-        "commits": 4,
-        "lines": 832,
+        "commits": 5,
+        "lines": 859,
         "path": "packages/cli/src/hook.ts"
       },
       {
-        "commits": 6,
+        "commits": 5,
         "lines": 146,
         "path": "packages/cli/src/index.ts"
       },
       {
-        "commits": 5,
-        "lines": 2968,
+        "commits": 6,
+        "lines": 3212,
         "path": "packages/cli/src/pretool-rules.ts"
       },
       {
-        "commits": 5,
-        "lines": 2867,
+        "commits": 4,
+        "lines": 2863,
         "path": "packages/cli/src/pretool.ts"
       },
       {
-        "commits": 6,
-        "lines": 1403,
+        "commits": 7,
+        "lines": 1531,
         "path": "packages/cli/src/refresh.ts"
       },
       {
@@ -427,13 +432,13 @@
         "path": "packages/cli/src/tests/help.test.ts"
       },
       {
-        "commits": 4,
-        "lines": 1375,
+        "commits": 5,
+        "lines": 1443,
         "path": "packages/cli/src/tests/hook.test.ts"
       },
       {
         "commits": 7,
-        "lines": 4936,
+        "lines": 5225,
         "path": "packages/cli/src/tests/pretool.test.ts"
       },
       {
@@ -442,8 +447,8 @@
         "path": "packages/cli/src/tests/public-hygiene.test.ts"
       },
       {
-        "commits": 5,
-        "lines": 1107,
+        "commits": 7,
+        "lines": 1484,
         "path": "packages/cli/src/tests/refresh.test.ts"
       },
       {
@@ -852,8 +857,8 @@
         "path": "packages/kernel/site/astro.config.mjs"
       },
       {
-        "commits": 4,
-        "lines": 13584,
+        "commits": 5,
+        "lines": 15486,
         "path": "packages/kernel/site/package-lock.json"
       },
       {
@@ -937,8 +942,8 @@
         "path": "packages/kernel/src/cli.ts"
       },
       {
-        "commits": 5,
-        "lines": 440,
+        "commits": 7,
+        "lines": 476,
         "path": "packages/kernel/src/frontmatter.ts"
       },
       {
@@ -977,8 +982,8 @@
         "path": "packages/kernel/src/tests/cli-helpers.test.ts"
       },
       {
-        "commits": 4,
-        "lines": 250,
+        "commits": 5,
+        "lines": 367,
         "path": "packages/kernel/src/tests/frontmatter.test.ts"
       },
       {
@@ -1382,8 +1387,8 @@
         "path": "packages/memories/site/astro.config.mjs"
       },
       {
-        "commits": 4,
-        "lines": 13580,
+        "commits": 5,
+        "lines": 15482,
         "path": "packages/memories/site/package-lock.json"
       },
       {
@@ -1447,8 +1452,8 @@
         "path": "packages/memories/site/tsconfig.json"
       },
       {
-        "commits": 4,
-        "lines": 595,
+        "commits": 5,
+        "lines": 605,
         "path": "packages/memories/src/analyze.ts"
       },
       {
@@ -1457,8 +1462,8 @@
         "path": "packages/memories/src/cli.ts"
       },
       {
-        "commits": 9,
-        "lines": 712,
+        "commits": 11,
+        "lines": 809,
         "path": "packages/memories/src/index-gen.ts"
       },
       {
@@ -1467,8 +1472,8 @@
         "path": "packages/memories/src/index.ts"
       },
       {
-        "commits": 5,
-        "lines": 312,
+        "commits": 6,
+        "lines": 372,
         "path": "packages/memories/src/parser.ts"
       },
       {
@@ -1492,8 +1497,8 @@
         "path": "packages/memories/src/sync.ts"
       },
       {
-        "commits": 1,
-        "lines": 85,
+        "commits": 2,
+        "lines": 152,
         "path": "packages/memories/src/tests/analyze.test.ts"
       },
       {
@@ -1562,13 +1567,13 @@
         "path": "packages/memories/src/tests/health.test.ts"
       },
       {
-        "commits": 7,
-        "lines": 1235,
+        "commits": 9,
+        "lines": 1520,
         "path": "packages/memories/src/tests/index-gen.test.ts"
       },
       {
-        "commits": 7,
-        "lines": 358,
+        "commits": 8,
+        "lines": 437,
         "path": "packages/memories/src/tests/parser.test.ts"
       },
       {
@@ -1582,8 +1587,8 @@
         "path": "packages/memories/src/tests/stats.test.ts"
       },
       {
-        "commits": 5,
-        "lines": 209,
+        "commits": 6,
+        "lines": 241,
         "path": "packages/memories/src/tests/validate.test.ts"
       },
       {
@@ -1592,8 +1597,8 @@
         "path": "packages/memories/src/types.ts"
       },
       {
-        "commits": 6,
-        "lines": 385,
+        "commits": 7,
+        "lines": 392,
         "path": "packages/memories/src/validate.ts"
       },
       {
@@ -1942,8 +1947,8 @@
         "path": "packages/rules/site/astro.config.mjs"
       },
       {
-        "commits": 4,
-        "lines": 13584,
+        "commits": 5,
+        "lines": 15486,
         "path": "packages/rules/site/package-lock.json"
       },
       {
@@ -2107,8 +2112,8 @@
         "path": "site/astro.config.mjs"
       },
       {
-        "commits": 4,
-        "lines": 13874,
+        "commits": 5,
+        "lines": 16165,
         "path": "site/package-lock.json"
       },
       {
@@ -2192,17 +2197,165 @@
     "level": "low",
     "reason": "fewer than 25 source files reach 10 revisions in the window"
   },
-  "generatedAt": "2026-11-26T06:38:29.675Z",
+  "generatedAt": "2026-12-05T18:41:56.359Z",
   "generatedFrom": {
-    "commit": "63c68310002afbdedf0e6dd732b42ab55525dc34"
+    "commit": "8e9a4c5fc6bd19f2aad34894f5318200f72eef16"
+  },
+  "packageImports": {
+    "filesWithLeftOutImports": 0,
+    "importSitesNotPackageNames": 0,
+    "importSitesPackageInternal": 0,
+    "importSitesResolvedInRepository": 0,
+    "namesLeftOut": {},
+    "namesLeftOutOmitted": 0
   },
   "pairs": [
     {
-      "a": "README.it.md",
-      "b": "README.pt-BR.md",
+      "a": "README.es.md",
+      "b": "README.fr.md",
       "either": 5,
       "shared": 5,
       "strength": 1
+    },
+    {
+      "a": "README.es.md",
+      "b": "README.hi.md",
+      "either": 5,
+      "shared": 5,
+      "strength": 1
+    },
+    {
+      "a": "README.es.md",
+      "b": "README.it.md",
+      "either": 6,
+      "shared": 5,
+      "strength": 0.833333
+    },
+    {
+      "a": "README.es.md",
+      "b": "README.ja.md",
+      "either": 5,
+      "shared": 5,
+      "strength": 1
+    },
+    {
+      "a": "README.es.md",
+      "b": "README.pt-BR.md",
+      "either": 6,
+      "shared": 5,
+      "strength": 0.833333
+    },
+    {
+      "a": "README.es.md",
+      "b": "README.zh.md",
+      "either": 5,
+      "shared": 5,
+      "strength": 1
+    },
+    {
+      "a": "README.fr.md",
+      "b": "README.hi.md",
+      "either": 5,
+      "shared": 5,
+      "strength": 1
+    },
+    {
+      "a": "README.fr.md",
+      "b": "README.it.md",
+      "either": 6,
+      "shared": 5,
+      "strength": 0.833333
+    },
+    {
+      "a": "README.fr.md",
+      "b": "README.ja.md",
+      "either": 5,
+      "shared": 5,
+      "strength": 1
+    },
+    {
+      "a": "README.fr.md",
+      "b": "README.pt-BR.md",
+      "either": 6,
+      "shared": 5,
+      "strength": 0.833333
+    },
+    {
+      "a": "README.fr.md",
+      "b": "README.zh.md",
+      "either": 5,
+      "shared": 5,
+      "strength": 1
+    },
+    {
+      "a": "README.hi.md",
+      "b": "README.it.md",
+      "either": 6,
+      "shared": 5,
+      "strength": 0.833333
+    },
+    {
+      "a": "README.hi.md",
+      "b": "README.ja.md",
+      "either": 5,
+      "shared": 5,
+      "strength": 1
+    },
+    {
+      "a": "README.hi.md",
+      "b": "README.pt-BR.md",
+      "either": 6,
+      "shared": 5,
+      "strength": 0.833333
+    },
+    {
+      "a": "README.hi.md",
+      "b": "README.zh.md",
+      "either": 5,
+      "shared": 5,
+      "strength": 1
+    },
+    {
+      "a": "README.it.md",
+      "b": "README.ja.md",
+      "either": 6,
+      "shared": 5,
+      "strength": 0.833333
+    },
+    {
+      "a": "README.it.md",
+      "b": "README.pt-BR.md",
+      "either": 6,
+      "shared": 6,
+      "strength": 1
+    },
+    {
+      "a": "README.it.md",
+      "b": "README.zh.md",
+      "either": 6,
+      "shared": 5,
+      "strength": 0.833333
+    },
+    {
+      "a": "README.ja.md",
+      "b": "README.pt-BR.md",
+      "either": 6,
+      "shared": 5,
+      "strength": 0.833333
+    },
+    {
+      "a": "README.ja.md",
+      "b": "README.zh.md",
+      "either": 5,
+      "shared": 5,
+      "strength": 1
+    },
+    {
+      "a": "README.pt-BR.md",
+      "b": "README.zh.md",
+      "either": 6,
+      "shared": 5,
+      "strength": 0.833333
     },
     {
       "a": "atlas/README.md",
@@ -2256,9 +2409,9 @@
     {
       "a": "packages/cli/src/cli.ts",
       "b": "packages/cli/src/help.ts",
-      "either": 9,
+      "either": 10,
       "shared": 6,
-      "strength": 0.666667
+      "strength": 0.6
     },
     {
       "a": "packages/cli/src/cli.ts",
@@ -2277,13 +2430,13 @@
     {
       "a": "packages/cli/src/doctor.ts",
       "b": "packages/cli/src/help.ts",
-      "either": 8,
+      "either": 9,
       "shared": 6,
-      "strength": 0.75
+      "strength": 0.666667
     },
     {
       "a": "packages/cli/src/doctor.ts",
-      "b": "packages/cli/src/pretool.ts",
+      "b": "packages/cli/src/index.ts",
       "either": 8,
       "shared": 4,
       "strength": 0.5
@@ -2297,41 +2450,34 @@
     },
     {
       "a": "packages/cli/src/help.ts",
-      "b": "packages/cli/src/pretool.ts",
-      "either": 8,
-      "shared": 4,
+      "b": "packages/cli/src/refresh.ts",
+      "either": 10,
+      "shared": 5,
       "strength": 0.5
     },
     {
       "a": "packages/cli/src/help.ts",
       "b": "packages/cli/src/tests/doctor.test.ts",
-      "either": 9,
+      "either": 10,
       "shared": 6,
-      "strength": 0.666667
+      "strength": 0.6
     },
     {
       "a": "packages/cli/src/help.ts",
       "b": "packages/cli/src/tests/refresh.test.ts",
-      "either": 8,
-      "shared": 4,
+      "either": 10,
+      "shared": 5,
       "strength": 0.5
     },
     {
-      "a": "packages/cli/src/index.ts",
-      "b": "packages/cli/src/pretool.ts",
-      "either": 7,
+      "a": "packages/cli/src/hook.ts",
+      "b": "packages/cli/src/tests/hook.test.ts",
+      "either": 6,
       "shared": 4,
-      "strength": 0.571429
+      "strength": 0.666667
     },
     {
       "a": "packages/cli/src/index.ts",
-      "b": "packages/cli/src/tests/fixtures.ts",
-      "either": 8,
-      "shared": 4,
-      "strength": 0.5
-    },
-    {
-      "a": "packages/cli/src/pretool-rules.ts",
       "b": "packages/cli/src/tests/fixtures.ts",
       "either": 7,
       "shared": 4,
@@ -2339,24 +2485,24 @@
     },
     {
       "a": "packages/cli/src/pretool-rules.ts",
-      "b": "packages/cli/src/tests/pretool.test.ts",
-      "either": 7,
-      "shared": 5,
-      "strength": 0.714286
+      "b": "packages/cli/src/tests/fixtures.ts",
+      "either": 8,
+      "shared": 4,
+      "strength": 0.5
     },
     {
-      "a": "packages/cli/src/pretool.ts",
+      "a": "packages/cli/src/pretool-rules.ts",
       "b": "packages/cli/src/tests/pretool.test.ts",
       "either": 7,
-      "shared": 5,
-      "strength": 0.714286
+      "shared": 6,
+      "strength": 0.857143
     },
     {
       "a": "packages/cli/src/refresh.ts",
       "b": "packages/cli/src/tests/refresh.test.ts",
-      "either": 6,
-      "shared": 5,
-      "strength": 0.833333
+      "either": 8,
+      "shared": 6,
+      "strength": 0.75
     },
     {
       "a": "packages/cli/src/tests/doctor.test.ts",
@@ -2375,19 +2521,12 @@
     {
       "a": "packages/memories/src/index-gen.ts",
       "b": "packages/memories/src/tests/index-gen.test.ts",
-      "either": 8,
-      "shared": 6,
-      "strength": 0.75
+      "either": 10,
+      "shared": 8,
+      "strength": 0.8
     },
     {
-      "a": "packages/memories/src/index-gen.ts",
-      "b": "packages/memories/src/validate.ts",
-      "either": 8,
-      "shared": 5,
-      "strength": 0.625
-    },
-    {
-      "a": "packages/memories/src/tests/index-gen.test.ts",
+      "a": "packages/memories/src/parser.ts",
       "b": "packages/memories/src/tests/parser.test.ts",
       "either": 8,
       "shared": 4,
@@ -2395,10 +2534,17 @@
     },
     {
       "a": "packages/memories/src/tests/index-gen.test.ts",
+      "b": "packages/memories/src/tests/parser.test.ts",
+      "either": 10,
+      "shared": 5,
+      "strength": 0.5
+    },
+    {
+      "a": "packages/memories/src/tests/validate.test.ts",
       "b": "packages/memories/src/validate.ts",
-      "either": 7,
-      "shared": 4,
-      "strength": 0.571429
+      "either": 6,
+      "shared": 5,
+      "strength": 0.833333
     }
   ],
   "parameters": {
@@ -2411,16 +2557,16 @@
     "floor": "fallen",
     "floorHeld": false,
     "floorTrigger": "revision-depth",
-    "headDate": "2026-11-26T01:38:24-05:00",
-    "inScopeFiles": 394,
+    "headDate": "2026-12-05T13:11:30-05:00",
+    "inScopeFiles": 395,
     "pinnedStart": null,
     "priorFloor": "fallen",
-    "qualifyingCommits": 53,
+    "qualifyingCommits": 62,
     "qualifyingMinimum": 30,
     "revisions": 5,
     "shared": 10,
     "sharedFloorUsed": 3,
-    "since": "2026-05-30T06:38:24.000Z",
+    "since": "2026-06-08T18:11:30.000Z",
     "sourceExtensions": [
       ".js",
       ".mjs",
@@ -2436,7 +2582,7 @@
     ],
     "sourceFileReach": 20,
     "sourceFileRise": 25,
-    "sourceFilesReachingStrongFloor": 0,
+    "sourceFilesReachingStrongFloor": 1,
     "strength": 0.5,
     "windowDays": 180
   },
