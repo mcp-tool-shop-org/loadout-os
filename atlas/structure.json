@@ -32,7 +32,7 @@
       "externals": 0,
       "files": [
         {
-          "hash": "6bf205fa99d904c133d6294b1de01458804115e7c570310ab3e7c3ced90ed8f6",
+          "hash": "71c6577b8cbab60985abce84b4ec908c16e779192a6469b086ec705a43076d79",
           "path": ".github/workflows/ci.yml"
         },
         {
@@ -59,7 +59,7 @@
       "externals": 0,
       "files": [
         {
-          "hash": "9de8864c862df32e64a3e48d04da1bf1e32d2b42a662b29b9c4d3a31049575a7",
+          "hash": "e32f863dec706f82adaa82be79ac9155412de1a5a626055b9615f32774aec622",
           "path": "packages/cli/CHANGELOG.md"
         },
         {
@@ -72,10 +72,30 @@
         },
         {
           "hash": "dbe07918e132fbda958bac550af30bbc2477262e843d0922b55dee2d85ba785e",
+          "importNames": [
+            {
+              "form": "import",
+              "line": 35,
+              "names": [
+                {
+                  "name": "build"
+                }
+              ],
+              "purl": "pkg:npm/esbuild",
+              "specifier": "esbuild",
+              "typeOnly": false
+            }
+          ],
+          "packages": [
+            {
+              "manifest": "packages/cli/package.json",
+              "purl": "pkg:npm/esbuild"
+            }
+          ],
           "path": "packages/cli/esbuild.config.mjs"
         },
         {
-          "hash": "4c6e902863efef1959613b580c5bf43b7aed4dbf8b88488b129b73aa280dd9e9",
+          "hash": "f1a327d7aca8d425606568dfa88fb3ae4cf85ad22288157f042a8faf8abfe60f",
           "path": "packages/cli/package.json"
         },
         {
@@ -225,6 +245,133 @@
             }
           ],
           "hash": "53f3aaa2c8d40074f79135139f3dffab8f58a9a9813911ca5c535427524a7e9e",
+          "importNames": [
+            {
+              "form": "import",
+              "line": 31,
+              "names": [
+                {
+                  "name": "analyzeMemoryMd"
+                },
+                {
+                  "name": "generateIndex"
+                },
+                {
+                  "name": "validateMemory"
+                },
+                {
+                  "name": "validateMemoryIndex"
+                },
+                {
+                  "name": "generateStats"
+                },
+                {
+                  "name": "formatStats"
+                },
+                {
+                  "name": "syncSummaries"
+                },
+                {
+                  "name": "placeOrMoveEntry"
+                },
+                {
+                  "name": "splitMemoryStore"
+                },
+                {
+                  "name": "loadSplitRulesFile"
+                },
+                {
+                  "name": "SplitError"
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/claude-memories",
+              "specifier": "@mcptoolshop/claude-memories",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 46,
+              "names": [
+                {
+                  "name": "analyzeFile"
+                },
+                {
+                  "name": "validateRules"
+                },
+                {
+                  "name": "resolveClaudeMd"
+                },
+                {
+                  "name": "resolveMemoryMd"
+                },
+                {
+                  "name": "generateRuleFile"
+                },
+                {
+                  "name": "generateIndex"
+                },
+                {
+                  "name": "generateClaudeMd"
+                },
+                {
+                  "name": "estimateTokens"
+                },
+                {
+                  "name": "loadSignals"
+                },
+                {
+                  "name": "SplitProposal",
+                  "type": true
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/claude-rules",
+              "specifier": "@mcptoolshop/claude-rules",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 60,
+              "names": [
+                {
+                  "name": "validateIndex"
+                },
+                {
+                  "name": "resolveLoadout"
+                },
+                {
+                  "name": "explainEntry"
+                },
+                {
+                  "name": "readUsage"
+                },
+                {
+                  "name": "readUsageWithStats"
+                },
+                {
+                  "name": "summarizeUsage"
+                },
+                {
+                  "name": "summaryToJSON"
+                },
+                {
+                  "name": "findDeadEntries"
+                },
+                {
+                  "name": "findKeywordOverlaps"
+                },
+                {
+                  "name": "analyzeBudget"
+                },
+                {
+                  "name": "LoadoutIndex",
+                  "type": true
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout",
+              "specifier": "@mcptoolshop/ai-loadout",
+              "typeOnly": false
+            }
+          ],
           "importOrder": [
             "packages/memories/src/index.ts",
             "packages/rules/src/index.ts",
@@ -238,6 +385,20 @@
             "packages/kernel/src/index.ts",
             "packages/memories/src/index.ts",
             "packages/rules/src/index.ts"
+          ],
+          "packages": [
+            {
+              "manifest": "packages/cli/package.json",
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout"
+            },
+            {
+              "manifest": "packages/cli/package.json",
+              "purl": "pkg:npm/%40mcptoolshop/claude-memories"
+            },
+            {
+              "manifest": "packages/cli/package.json",
+              "purl": "pkg:npm/%40mcptoolshop/claude-rules"
+            }
           ],
           "path": "packages/cli/src/commands.ts"
         },
@@ -332,6 +493,54 @@
             }
           ],
           "hash": "a8781fda87f2f6650c3c3fd547f6f1592231ba1d32caa1a86a8351c101986c8e",
+          "importNames": [
+            {
+              "form": "import",
+              "line": 27,
+              "names": [
+                {
+                  "name": "analyzeMemoryMd"
+                },
+                {
+                  "name": "detectSubindex"
+                },
+                {
+                  "name": "generateIndex"
+                },
+                {
+                  "name": "parseMemoryMd"
+                },
+                {
+                  "name": "validateMemory"
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/claude-memories",
+              "specifier": "@mcptoolshop/claude-memories",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 34,
+              "names": [
+                {
+                  "name": "parseFrontmatter"
+                },
+                {
+                  "name": "validateIndex"
+                },
+                {
+                  "name": "discoverLayers"
+                },
+                {
+                  "name": "LoadoutIndex",
+                  "type": true
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout",
+              "specifier": "@mcptoolshop/ai-loadout",
+              "typeOnly": false
+            }
+          ],
           "importOrder": [
             "packages/memories/src/index.ts",
             "packages/kernel/src/index.ts",
@@ -346,6 +555,16 @@
             "packages/kernel/src/index.ts",
             "packages/memories/src/index.ts"
           ],
+          "packages": [
+            {
+              "manifest": "packages/cli/package.json",
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout"
+            },
+            {
+              "manifest": "packages/cli/package.json",
+              "purl": "pkg:npm/%40mcptoolshop/claude-memories"
+            }
+          ],
           "path": "packages/cli/src/doctor.ts"
         },
         {
@@ -354,7 +573,7 @@
             "renderCommandHelp",
             "wantsHelp"
           ],
-          "hash": "cd181be31fcf6df81eab6d8d071c2cefbb0ab1414fdc09b54e541894d1b19fff",
+          "hash": "3eb95923c3e17acfafb2b1c6a1a41e0b57b3b5e48fea38ad97a54da31475cc13",
           "importsFiles": [
             "packages/cli/src/console.ts"
           ],
@@ -378,65 +597,95 @@
             {
               "in": "readHookStdin",
               "kind": "catch",
-              "line": 73
+              "line": 81
             },
             {
               "in": "runHookTest",
               "kind": "catch",
-              "line": 142
+              "line": 150
             },
             {
               "in": "runHookTest",
               "kind": "catch",
-              "line": 163
+              "line": 171
             },
             {
               "in": "isStoreNewerThanIndex",
               "kind": "catch",
-              "line": 259
+              "line": 267
             },
             {
               "in": "runSessionStart",
               "kind": "catch",
-              "line": 363
+              "line": 371
             },
             {
               "in": "runSessionStart",
               "kind": "catch",
-              "line": 391
+              "line": 399
             },
             {
               "in": "runSessionStart",
               "kind": "catch",
-              "line": 467
+              "line": 475
             },
             {
               "in": "runSessionStart",
               "kind": "catch",
-              "line": 471
+              "line": 479
             },
             {
               "in": "runSessionStart",
               "kind": "catch",
-              "line": 497
+              "line": 505
             },
             {
               "in": "parsePostToolUsePayload",
               "kind": "catch",
-              "line": 679
+              "line": 687
             },
             {
               "in": "runPostWrite",
               "kind": "catch",
-              "line": 736
+              "line": 744
             },
             {
               "in": "runPostWrite",
               "kind": "catch",
-              "line": 763
+              "line": 758
+            },
+            {
+              "in": "runPostWrite",
+              "kind": "catch",
+              "line": 786
             }
           ],
-          "hash": "bb9a7d24d7e994088ed59b2c83f4de6c3900f7ab30bb69c6e0575421c590c937",
+          "hash": "a46e83bb6462fc3d3c1df29be3f634a0745850963f611356862a988e13e92a80",
+          "importNames": [
+            {
+              "form": "import",
+              "line": 22,
+              "names": [
+                {
+                  "name": "findProjectIndex"
+                },
+                {
+                  "name": "parseFrontmatter"
+                },
+                {
+                  "name": "LoadoutEntry",
+                  "type": true
+                },
+                {
+                  "name": "LoadoutIndex",
+                  "type": true
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout",
+              "specifier": "@mcptoolshop/ai-loadout",
+              "typeOnly": false
+            }
+          ],
           "importOrder": [
             "packages/kernel/src/index.ts",
             "packages/cli/src/console.ts",
@@ -446,6 +695,12 @@
             "packages/cli/src/console.ts",
             "packages/cli/src/refresh.ts",
             "packages/kernel/src/index.ts"
+          ],
+          "packages": [
+            {
+              "manifest": "packages/cli/package.json",
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout"
+            }
           ],
           "path": "packages/cli/src/hook.ts"
         },
@@ -516,15 +771,15 @@
             {
               "in": "isReadOnlyScriptInvocation",
               "kind": "catch",
-              "line": 1234
+              "line": 1250
             },
             {
               "in": "reconstructEditedLinesFromDisk",
               "kind": "catch",
-              "line": 2062
+              "line": 2166
             }
           ],
-          "hash": "6570e215ed940064ef63f74421fabef06741e5c2a5d6080201ee80654ea6f77a",
+          "hash": "7dcbb0ad8607ee084ee8f5660e8b49893df4923a3feb83991f6ee75f20c35aeb",
           "importsFiles": [
             "packages/cli/src/pretool.ts"
           ],
@@ -672,109 +927,94 @@
               "line": 84
             },
             {
-              "in": "withFileLock",
+              "in": "acquireOneLock",
               "kind": "catch",
-              "line": 235
+              "line": 229
             },
             {
-              "in": "withFileLock",
+              "in": "acquireOneLock",
               "kind": "throw",
-              "line": 238
+              "line": 232
             },
             {
-              "in": "withFileLock",
+              "in": "acquireOneLock",
               "kind": "catch",
-              "line": 247
+              "line": 242
             },
             {
-              "in": "withFileLock",
+              "in": "acquireOneLock",
               "kind": "throw",
-              "line": 256
+              "line": 262
             },
             {
               "in": "withFileLock",
               "kind": "catch",
-              "line": 268
+              "line": 310
             },
             {
               "in": "withFileLock",
               "kind": "catch",
-              "line": 273
+              "line": 315
             },
             {
               "in": "runGit",
               "kind": "throw",
-              "line": 297
+              "line": 340
             },
             {
               "in": "runGit",
               "kind": "throw",
-              "line": 303
+              "line": 346
             },
             {
               "in": "runSnapshotAndMirror",
               "kind": "throw",
-              "line": 342
+              "line": 385
             },
             {
               "in": "runSnapshotAndMirror",
               "kind": "catch",
-              "line": 359
+              "line": 402
             },
             {
               "in": "runSnapshotAndMirror",
               "kind": "catch",
-              "line": 371
+              "line": 414
             },
             {
               "in": "runSnapshotAndMirror",
               "kind": "throw",
-              "line": 378
+              "line": 421
             },
             {
               "in": "runSnapshotAndMirror",
               "kind": "throw",
-              "line": 409
+              "line": 452
             },
             {
               "in": "runSnapshotAndMirror",
               "kind": "throw",
-              "line": 429
+              "line": 472
             },
             {
               "in": "runSnapshotAndMirror",
               "kind": "throw",
-              "line": 439
+              "line": 482
             },
             {
               "in": "runSnapshotAndMirror",
               "kind": "throw",
-              "line": 448
+              "line": 491
             },
             {
               "in": "extractIndexSourceStore",
               "kind": "catch",
-              "line": 520
+              "line": 563
             },
             {
               "in": "resolveStoreForProject",
               "kind": "catch",
-              "line": 551
-            },
-            {
-              "in": "runRefresh",
-              "kind": "throw",
-              "line": 574
-            },
-            {
-              "in": "runRefresh",
-              "kind": "throw",
-              "line": 584
-            },
-            {
-              "in": "runRefresh",
-              "kind": "throw",
-              "line": 610
+              "line": 594
             },
             {
               "in": "runRefresh",
@@ -784,50 +1024,138 @@
             {
               "in": "runRefresh",
               "kind": "throw",
-              "line": 628
+              "line": 627
             },
             {
               "in": "runRefresh",
               "kind": "throw",
-              "line": 666
-            },
-            {
-              "in": "runRefresh",
-              "kind": "catch",
-              "line": 743
-            },
-            {
-              "in": "runRefresh",
-              "kind": "catch",
-              "line": 746
-            },
-            {
-              "in": "runRefresh",
-              "kind": "catch",
-              "line": 752
+              "line": 662
             },
             {
               "in": "runRefresh",
               "kind": "throw",
-              "line": 756
+              "line": 669
             },
             {
               "in": "runRefresh",
               "kind": "throw",
-              "line": 757
+              "line": 680
+            },
+            {
+              "in": "runRefresh",
+              "kind": "throw",
+              "line": 718
+            },
+            {
+              "in": "runRefresh",
+              "kind": "catch",
+              "line": 795
+            },
+            {
+              "in": "runRefresh",
+              "kind": "catch",
+              "line": 798
+            },
+            {
+              "in": "runRefresh",
+              "kind": "catch",
+              "line": 804
+            },
+            {
+              "in": "runRefresh",
+              "kind": "throw",
+              "line": 808
+            },
+            {
+              "in": "runRefresh",
+              "kind": "throw",
+              "line": 809
+            },
+            {
+              "in": "runRefresh",
+              "kind": "catch",
+              "line": 829
+            },
+            {
+              "in": "runRefresh",
+              "kind": "catch",
+              "line": 838
+            },
+            {
+              "in": "runRefresh",
+              "kind": "throw",
+              "line": 842
             },
             {
               "in": "dispatchRefresh",
               "kind": "catch",
-              "line": 941
+              "line": 1009
             },
             {
               "in": "dispatchRefresh",
               "kind": "throw",
-              "line": 953
+              "line": 1021
             }
           ],
-          "hash": "4b31c0186a4db4b422d0fec2f80effb17acd8923fe6fc266c89ad220abac52ea",
+          "hash": "fe5df4e7b721d380ad838745a7dff9defd28b5d9ac30cc7a8b197a3048cd299d",
+          "importNames": [
+            {
+              "form": "import",
+              "line": 33,
+              "names": [
+                {
+                  "name": "analyzeMemoryMd"
+                },
+                {
+                  "name": "generateIndex"
+                },
+                {
+                  "name": "validateMemory"
+                },
+                {
+                  "name": "validateMemoryIndex"
+                },
+                {
+                  "name": "syncSummaries"
+                },
+                {
+                  "name": "IdSource",
+                  "type": true
+                },
+                {
+                  "name": "MemoryIndex",
+                  "type": true
+                },
+                {
+                  "name": "ValidateMemoryOptions",
+                  "type": true
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/claude-memories",
+              "specifier": "@mcptoolshop/claude-memories",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 44,
+              "names": [
+                {
+                  "name": "validateIndex"
+                },
+                {
+                  "name": "LoadoutIndex",
+                  "type": true
+                },
+                {
+                  "name": "ValidationIssue",
+                  "type": true
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout",
+              "specifier": "@mcptoolshop/ai-loadout",
+              "typeOnly": false
+            }
+          ],
           "importOrder": [
             "packages/memories/src/index.ts",
             "packages/kernel/src/index.ts",
@@ -839,6 +1167,16 @@
             "packages/cli/src/pretool.ts",
             "packages/kernel/src/index.ts",
             "packages/memories/src/index.ts"
+          ],
+          "packages": [
+            {
+              "manifest": "packages/cli/package.json",
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout"
+            },
+            {
+              "manifest": "packages/cli/package.json",
+              "purl": "pkg:npm/%40mcptoolshop/claude-memories"
+            }
           ],
           "path": "packages/cli/src/refresh.ts"
         },
@@ -855,6 +1193,40 @@
             }
           ],
           "hash": "e34a04b1dbdd3a291321afb9ab08f737f7a45bd51a26013eb7e306031a8e8e6e",
+          "importNames": [
+            {
+              "form": "import",
+              "line": 20,
+              "names": [
+                {
+                  "name": "readUsageWithStats"
+                },
+                {
+                  "name": "summarizeUsage"
+                },
+                {
+                  "name": "summaryToJSON"
+                },
+                {
+                  "name": "findDeadEntries"
+                },
+                {
+                  "name": "analyzeBudget"
+                },
+                {
+                  "name": "LoadoutIndex",
+                  "type": true
+                },
+                {
+                  "name": "UsageEvent",
+                  "type": true
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout",
+              "specifier": "@mcptoolshop/ai-loadout",
+              "typeOnly": false
+            }
+          ],
           "importOrder": [
             "packages/kernel/src/index.ts",
             "packages/cli/src/console.ts"
@@ -862,6 +1234,12 @@
           "importsFiles": [
             "packages/cli/src/console.ts",
             "packages/kernel/src/index.ts"
+          ],
+          "packages": [
+            {
+              "manifest": "packages/cli/package.json",
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout"
+            }
           ],
           "path": "packages/cli/src/report.ts"
         },
@@ -885,6 +1263,38 @@
         },
         {
           "hash": "fb91b4e911248c03a08f97838784061d504dd8fbd4255d87cd8d75fa6765a5d7",
+          "importNames": [
+            {
+              "form": "import",
+              "line": 205,
+              "names": [
+                {
+                  "name": "parseFrontmatter"
+                },
+                {
+                  "name": "serializeFrontmatter"
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout",
+              "specifier": "@mcptoolshop/ai-loadout",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 206,
+              "names": [
+                {
+                  "name": "analyzeMemoryMd"
+                },
+                {
+                  "name": "generateIndex"
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/claude-memories",
+              "specifier": "@mcptoolshop/claude-memories",
+              "typeOnly": false
+            }
+          ],
           "importOrder": [
             "packages/cli/src/doctor.ts",
             "packages/cli/src/cli.ts",
@@ -906,6 +1316,16 @@
           "names": [
             "apps/hook/loadout-hook.mjs"
           ],
+          "packages": [
+            {
+              "manifest": "packages/cli/package.json",
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout"
+            },
+            {
+              "manifest": "packages/cli/package.json",
+              "purl": "pkg:npm/%40mcptoolshop/claude-memories"
+            }
+          ],
           "path": "packages/cli/src/tests/doctor.test.ts",
           "testFramework": "node --test"
         },
@@ -916,8 +1336,29 @@
             "makeSandbox"
           ],
           "hash": "8683dc4580c9485de994937c638e181578187ee2ebde2b7017c364b24e020212",
+          "importNames": [
+            {
+              "form": "import",
+              "line": 10,
+              "names": [
+                {
+                  "name": "LoadoutIndex",
+                  "type": true
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout",
+              "specifier": "@mcptoolshop/ai-loadout",
+              "typeOnly": true
+            }
+          ],
           "importsFiles": [
             "packages/kernel/src/index.ts"
+          ],
+          "packages": [
+            {
+              "manifest": "packages/cli/package.json",
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout"
+            }
           ],
           "path": "packages/cli/src/tests/fixtures.ts"
         },
@@ -932,8 +1373,14 @@
           "testFramework": "node --test"
         },
         {
-          "hash": "b1148c93fe7f3ef1b2c77c9f083bdd520c551112c7e8946999528f2aa7672877",
+          "hash": "4a58f325e5d645b2784a1cb66d0c5366c685d6b8e2d504c04d3989a16518c6a8",
+          "importOrder": [
+            "packages/cli/src/hook.ts",
+            "packages/cli/src/refresh.ts",
+            "packages/cli/src/doctor.ts"
+          ],
           "importsFiles": [
+            "packages/cli/src/doctor.ts",
             "packages/cli/src/hook.ts",
             "packages/cli/src/refresh.ts"
           ],
@@ -944,7 +1391,7 @@
           "testFramework": "node --test"
         },
         {
-          "hash": "35dc02ea6cd45da8b087c75a9fadd4b335ee0fb3cf62c1c3a1712cf1e504b47e",
+          "hash": "7dbd7f26b39222d83a0b41c9e6f07db78c8f81fd9084abba052577af79163ad5",
           "importOrder": [
             "packages/cli/src/pretool.ts",
             "packages/cli/src/cli.ts",
@@ -974,7 +1421,7 @@
           "testFramework": "node --test"
         },
         {
-          "hash": "18534a648a8ed55d7cf7b10532950fb07b5304925c14f8b3a9eba06b88b6437c",
+          "hash": "e3a0549f19dbac5e16f5a46154bf7be87503b6f9a37c7f9b97f2ff91ae29099a",
           "importOrder": [
             "packages/cli/src/refresh.ts",
             "packages/cli/src/hook.ts",
@@ -1031,7 +1478,7 @@
       "origin": "authored",
       "outsidePlaces": [
         {
-          "reads": 49,
+          "reads": 51,
           "where": [
             "caller"
           ],
@@ -1054,12 +1501,12 @@
           "writes": 0
         },
         {
-          "reads": 12,
+          "reads": 13,
           "where": [
             "caller",
             "home:.ai-loadout/"
           ],
-          "writes": 7
+          "writes": 8
         },
         {
           "reads": 4,
@@ -1105,8 +1552,8 @@
           "writes": 5
         }
       ],
-      "outsideReads": 72,
-      "outsideWrites": 16,
+      "outsideReads": 75,
+      "outsideWrites": 17,
       "role": "code",
       "testRunners": [
         "node --test"
@@ -1126,6 +1573,26 @@
       "files": [
         {
           "hash": "4e60e09bd57239cc62c9295ea9ce6121db04b68e980cf25c3b0f655decdd7fca",
+          "importNames": [
+            {
+              "form": "import",
+              "line": 43,
+              "names": [
+                {
+                  "name": "build"
+                }
+              ],
+              "purl": "pkg:npm/esbuild",
+              "specifier": "esbuild",
+              "typeOnly": false
+            }
+          ],
+          "packages": [
+            {
+              "manifest": "apps/hook/package.json",
+              "purl": "pkg:npm/esbuild"
+            }
+          ],
           "path": "apps/hook/esbuild.config.mjs"
         },
         {
@@ -1148,32 +1615,52 @@
             {
               "in": "main",
               "kind": "catch",
-              "line": 190
+              "line": 201
             },
             {
               "in": "main",
               "kind": "catch",
-              "line": 202
+              "line": 213
             },
             {
               "in": "main",
               "kind": "catch",
-              "line": 215
+              "line": 226
             },
             {
               "in": "main",
               "kind": "catch",
-              "line": 244
+              "line": 255
             },
             {
               "in": "main",
               "kind": "catch",
-              "line": 308
+              "line": 319
             }
           ],
-          "hash": "89a7b208234b8a9b38c988787cdfc0e974f9ea9a0e61b5f6ba7b6d4bcc911ff6",
+          "hash": "f3ea2e51fd665351b7a9a43ce266b6617cef17219475765da60827c7583ada87",
+          "importNames": [
+            {
+              "form": "dynamic",
+              "line": 212,
+              "names": [
+                {
+                  "name": "*"
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout",
+              "specifier": "@mcptoolshop/ai-loadout",
+              "typeOnly": false
+            }
+          ],
           "importsFiles": [
             "packages/kernel/src/index.ts"
+          ],
+          "packages": [
+            {
+              "manifest": "apps/hook/package.json",
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout"
+            }
           ],
           "path": "apps/hook/loadout-hook.mjs"
         },
@@ -1514,10 +2001,62 @@
         },
         {
           "hash": "c22d886dd560a0c4f433ae41bffd3f2e9dd8d3c65fd54bd13fa6e9626dadce6b",
+          "importNames": [
+            {
+              "form": "import",
+              "line": 2,
+              "names": [
+                {
+                  "name": "defineConfig"
+                }
+              ],
+              "purl": "pkg:npm/astro",
+              "specifier": "astro/config",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 3,
+              "names": [
+                {
+                  "name": "default"
+                }
+              ],
+              "purl": "pkg:npm/%40astrojs/starlight",
+              "specifier": "@astrojs/starlight",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 4,
+              "names": [
+                {
+                  "name": "default"
+                }
+              ],
+              "purl": "pkg:npm/%40tailwindcss/vite",
+              "specifier": "@tailwindcss/vite",
+              "typeOnly": false
+            }
+          ],
+          "packages": [
+            {
+              "manifest": "packages/kernel/site/package.json",
+              "purl": "pkg:npm/%40astrojs/starlight"
+            },
+            {
+              "manifest": "packages/kernel/site/package.json",
+              "purl": "pkg:npm/%40tailwindcss/vite"
+            },
+            {
+              "manifest": "packages/kernel/site/package.json",
+              "purl": "pkg:npm/astro"
+            }
+          ],
           "path": "packages/kernel/site/astro.config.mjs"
         },
         {
-          "hash": "0607a19c4f60b635244a906c7ad2424359b50e20c4a83bc140f202abce4a941e",
+          "hash": "2de9d46a24d0be6fe14fdaf6aa6a4e707f34d0b59b9a527605f7a8a000b6b6be",
           "path": "packages/kernel/site/package-lock.json"
         },
         {
@@ -1527,6 +2066,38 @@
         {
           "constantOnly": true,
           "hash": "ee756dfba4122d2acc94a39b2555d9f200fff56a87a8c0b10f9cd01df26a8b62",
+          "importNames": [
+            {
+              "form": "import",
+              "line": 2,
+              "names": [
+                {
+                  "name": "docsLoader"
+                }
+              ],
+              "purl": "pkg:npm/%40astrojs/starlight",
+              "specifier": "@astrojs/starlight/loaders",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 3,
+              "names": [
+                {
+                  "name": "docsSchema"
+                }
+              ],
+              "purl": "pkg:npm/%40astrojs/starlight",
+              "specifier": "@astrojs/starlight/schema",
+              "typeOnly": false
+            }
+          ],
+          "packages": [
+            {
+              "manifest": "packages/kernel/site/package.json",
+              "purl": "pkg:npm/%40astrojs/starlight"
+            }
+          ],
           "path": "packages/kernel/site/src/content.config.ts"
         },
         {
@@ -1555,6 +2126,92 @@
         },
         {
           "hash": "391533713539035d3c92282579d43de0f137067867fdb502d7eaea3c74601d2a",
+          "importNames": [
+            {
+              "form": "import",
+              "line": 3,
+              "names": [
+                {
+                  "name": "default"
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/site-theme",
+              "specifier": "@mcptoolshop/site-theme/components/BaseLayout.astro",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 4,
+              "names": [
+                {
+                  "name": "default"
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/site-theme",
+              "specifier": "@mcptoolshop/site-theme/components/Hero.astro",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 5,
+              "names": [
+                {
+                  "name": "default"
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/site-theme",
+              "specifier": "@mcptoolshop/site-theme/components/Section.astro",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 6,
+              "names": [
+                {
+                  "name": "default"
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/site-theme",
+              "specifier": "@mcptoolshop/site-theme/components/FeatureGrid.astro",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 7,
+              "names": [
+                {
+                  "name": "default"
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/site-theme",
+              "specifier": "@mcptoolshop/site-theme/components/DataTable.astro",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 8,
+              "names": [
+                {
+                  "name": "default"
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/site-theme",
+              "specifier": "@mcptoolshop/site-theme/components/CodeCardGrid.astro",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 9,
+              "names": [
+                {
+                  "name": "default"
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/site-theme",
+              "specifier": "@mcptoolshop/site-theme/components/ApiList.astro",
+              "typeOnly": false
+            }
+          ],
           "importOrder": [
             "packages/kernel/site/src/styles/global.css",
             "packages/kernel/site/src/site-config.ts"
@@ -1563,11 +2220,38 @@
             "packages/kernel/site/src/site-config.ts",
             "packages/kernel/site/src/styles/global.css"
           ],
+          "packages": [
+            {
+              "manifest": "packages/kernel/site/package.json",
+              "purl": "pkg:npm/%40mcptoolshop/site-theme"
+            }
+          ],
           "path": "packages/kernel/site/src/pages/index.astro"
         },
         {
           "constantOnly": true,
           "hash": "64c6ab9d7d882eeb19d289722a14dc1e083fc3ebfe5cbc81cd890ecb13706c6f",
+          "importNames": [
+            {
+              "form": "import",
+              "line": 1,
+              "names": [
+                {
+                  "name": "SiteConfig",
+                  "type": true
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/site-theme",
+              "specifier": "@mcptoolshop/site-theme",
+              "typeOnly": true
+            }
+          ],
+          "packages": [
+            {
+              "manifest": "packages/kernel/site/package.json",
+              "purl": "pkg:npm/%40mcptoolshop/site-theme"
+            }
+          ],
           "path": "packages/kernel/site/src/site-config.ts"
         },
         {
@@ -1954,7 +2638,7 @@
             "parseFrontmatter",
             "serializeFrontmatter"
           ],
-          "hash": "61bae956e61dc176a2aae4828048bca38dec3b3617c5d50ef74ea3428713c46c",
+          "hash": "38d97c3edd1a0c17104e59831125ea5ab28d11218982f282fccb7ee9ab395c44",
           "importsFiles": [
             "packages/kernel/src/types.ts"
           ],
@@ -2099,7 +2783,7 @@
           "testFramework": "node --test"
         },
         {
-          "hash": "fef3c709b17aaa80aca58307e1f6067cd99e9a60afae94617236c9edd42103b3",
+          "hash": "3a8321c3c1468bdcaf68086aea15d8c664407dbeb872cffcd5d055d92035b901",
           "importsFiles": [
             "packages/kernel/src/frontmatter.ts",
             "packages/kernel/src/types.ts"
@@ -2535,10 +3219,62 @@
         },
         {
           "hash": "374e8f734012d52f9463b7aa1b9d6e4a0a9ea73b8da57f45d3e30d36602973fc",
+          "importNames": [
+            {
+              "form": "import",
+              "line": 2,
+              "names": [
+                {
+                  "name": "defineConfig"
+                }
+              ],
+              "purl": "pkg:npm/astro",
+              "specifier": "astro/config",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 3,
+              "names": [
+                {
+                  "name": "default"
+                }
+              ],
+              "purl": "pkg:npm/%40astrojs/starlight",
+              "specifier": "@astrojs/starlight",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 4,
+              "names": [
+                {
+                  "name": "default"
+                }
+              ],
+              "purl": "pkg:npm/%40tailwindcss/vite",
+              "specifier": "@tailwindcss/vite",
+              "typeOnly": false
+            }
+          ],
+          "packages": [
+            {
+              "manifest": "packages/memories/site/package.json",
+              "purl": "pkg:npm/%40astrojs/starlight"
+            },
+            {
+              "manifest": "packages/memories/site/package.json",
+              "purl": "pkg:npm/%40tailwindcss/vite"
+            },
+            {
+              "manifest": "packages/memories/site/package.json",
+              "purl": "pkg:npm/astro"
+            }
+          ],
           "path": "packages/memories/site/astro.config.mjs"
         },
         {
-          "hash": "0607a19c4f60b635244a906c7ad2424359b50e20c4a83bc140f202abce4a941e",
+          "hash": "2de9d46a24d0be6fe14fdaf6aa6a4e707f34d0b59b9a527605f7a8a000b6b6be",
           "path": "packages/memories/site/package-lock.json"
         },
         {
@@ -2548,6 +3284,38 @@
         {
           "constantOnly": true,
           "hash": "ee756dfba4122d2acc94a39b2555d9f200fff56a87a8c0b10f9cd01df26a8b62",
+          "importNames": [
+            {
+              "form": "import",
+              "line": 2,
+              "names": [
+                {
+                  "name": "docsLoader"
+                }
+              ],
+              "purl": "pkg:npm/%40astrojs/starlight",
+              "specifier": "@astrojs/starlight/loaders",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 3,
+              "names": [
+                {
+                  "name": "docsSchema"
+                }
+              ],
+              "purl": "pkg:npm/%40astrojs/starlight",
+              "specifier": "@astrojs/starlight/schema",
+              "typeOnly": false
+            }
+          ],
+          "packages": [
+            {
+              "manifest": "packages/memories/site/package.json",
+              "purl": "pkg:npm/%40astrojs/starlight"
+            }
+          ],
           "path": "packages/memories/site/src/content.config.ts"
         },
         {
@@ -2572,6 +3340,92 @@
         },
         {
           "hash": "391533713539035d3c92282579d43de0f137067867fdb502d7eaea3c74601d2a",
+          "importNames": [
+            {
+              "form": "import",
+              "line": 3,
+              "names": [
+                {
+                  "name": "default"
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/site-theme",
+              "specifier": "@mcptoolshop/site-theme/components/BaseLayout.astro",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 4,
+              "names": [
+                {
+                  "name": "default"
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/site-theme",
+              "specifier": "@mcptoolshop/site-theme/components/Hero.astro",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 5,
+              "names": [
+                {
+                  "name": "default"
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/site-theme",
+              "specifier": "@mcptoolshop/site-theme/components/Section.astro",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 6,
+              "names": [
+                {
+                  "name": "default"
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/site-theme",
+              "specifier": "@mcptoolshop/site-theme/components/FeatureGrid.astro",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 7,
+              "names": [
+                {
+                  "name": "default"
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/site-theme",
+              "specifier": "@mcptoolshop/site-theme/components/DataTable.astro",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 8,
+              "names": [
+                {
+                  "name": "default"
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/site-theme",
+              "specifier": "@mcptoolshop/site-theme/components/CodeCardGrid.astro",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 9,
+              "names": [
+                {
+                  "name": "default"
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/site-theme",
+              "specifier": "@mcptoolshop/site-theme/components/ApiList.astro",
+              "typeOnly": false
+            }
+          ],
           "importOrder": [
             "packages/memories/site/src/styles/global.css",
             "packages/memories/site/src/site-config.ts"
@@ -2580,11 +3434,38 @@
             "packages/memories/site/src/site-config.ts",
             "packages/memories/site/src/styles/global.css"
           ],
+          "packages": [
+            {
+              "manifest": "packages/memories/site/package.json",
+              "purl": "pkg:npm/%40mcptoolshop/site-theme"
+            }
+          ],
           "path": "packages/memories/site/src/pages/index.astro"
         },
         {
           "constantOnly": true,
           "hash": "6f7df6e868fad1cc61cb274c6604bdb2ab3edbb190b5bd96e36932e3293b573b",
+          "importNames": [
+            {
+              "form": "import",
+              "line": 1,
+              "names": [
+                {
+                  "name": "SiteConfig",
+                  "type": true
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/site-theme",
+              "specifier": "@mcptoolshop/site-theme",
+              "typeOnly": true
+            }
+          ],
+          "packages": [
+            {
+              "manifest": "packages/memories/site/package.json",
+              "purl": "pkg:npm/%40mcptoolshop/site-theme"
+            }
+          ],
           "path": "packages/memories/site/src/site-config.ts"
         },
         {
@@ -2611,22 +3492,17 @@
             {
               "in": "analyzeMemoryMd",
               "kind": "catch",
-              "line": 62
+              "line": 66
             },
             {
               "in": "analyzeMemoryMd",
               "kind": "throw",
-              "line": 64
+              "line": 68
             },
             {
               "in": "expandIndexRefs",
               "kind": "catch",
-              "line": 135
-            },
-            {
-              "in": "analyzeMemoryMd",
-              "kind": "catch",
-              "line": 217
+              "line": 139
             },
             {
               "in": "analyzeMemoryMd",
@@ -2634,29 +3510,70 @@
               "line": 221
             },
             {
-              "in": "scanDir",
+              "in": "analyzeMemoryMd",
               "kind": "catch",
-              "line": 265
+              "line": 225
             },
             {
               "in": "scanDir",
               "kind": "catch",
-              "line": 283
+              "line": 269
+            },
+            {
+              "in": "scanDir",
+              "kind": "catch",
+              "line": 287
             }
           ],
-          "hash": "dfa8945572e57ff7ea00a274f1c75c5993407e734d5d643cc7d01cf2e916788d",
+          "hash": "9b5f8b90bda0d6b51f68a18c7f68084084b037faa123238b26a1e99cd5a558fb",
+          "importNames": [
+            {
+              "form": "import",
+              "line": 15,
+              "names": [
+                {
+                  "name": "estimateTokens"
+                },
+                {
+                  "name": "parseFrontmatter"
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout",
+              "specifier": "@mcptoolshop/ai-loadout",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 16,
+              "names": [
+                {
+                  "name": "Priority",
+                  "type": true
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout",
+              "specifier": "@mcptoolshop/ai-loadout",
+              "typeOnly": true
+            }
+          ],
           "importsFiles": [
             "packages/kernel/src/index.ts",
             "packages/memories/src/parser.ts",
             "packages/memories/src/paths.ts",
             "packages/memories/src/types.ts"
           ],
+          "packages": [
+            {
+              "manifest": "packages/memories/package.json",
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout"
+            }
+          ],
           "path": "packages/memories/src/analyze.ts",
           "sequences": [
             {
               "calls": [
                 {
-                  "line": 36,
+                  "line": 40,
                   "name": "parseFrontmatter",
                   "target": {
                     "file": "packages/kernel/src/index.ts"
@@ -2671,21 +3588,21 @@
             {
               "calls": [
                 {
-                  "line": 69,
+                  "line": 73,
                   "name": "parseMemoryMd",
                   "target": {
                     "file": "packages/memories/src/parser.ts"
                   }
                 },
                 {
-                  "line": 71,
+                  "line": 75,
                   "name": "estimateTokens",
                   "target": {
                     "file": "packages/kernel/src/index.ts"
                   }
                 },
                 {
-                  "line": 119,
+                  "line": 123,
                   "name": "resolveRefPath",
                   "target": {
                     "file": "packages/memories/src/paths.ts"
@@ -2693,7 +3610,7 @@
                   "via": "expandIndexRefs"
                 },
                 {
-                  "line": 36,
+                  "line": 40,
                   "name": "parseFrontmatter",
                   "target": {
                     "file": "packages/kernel/src/index.ts"
@@ -2701,7 +3618,7 @@
                   "via": "detectSubindex"
                 },
                 {
-                  "line": 171,
+                  "line": 175,
                   "name": "parseMemoryMd",
                   "target": {
                     "file": "packages/memories/src/parser.ts"
@@ -2709,7 +3626,7 @@
                   "via": "expandIndexRefs"
                 },
                 {
-                  "line": 191,
+                  "line": 195,
                   "name": "estimateTokens",
                   "target": {
                     "file": "packages/kernel/src/index.ts"
@@ -2775,21 +3692,21 @@
                 {
                   "inner": [
                     {
-                      "line": 69,
+                      "line": 73,
                       "name": "parseMemoryMd",
                       "target": {
                         "file": "packages/memories/src/parser.ts"
                       }
                     },
                     {
-                      "line": 71,
+                      "line": 75,
                       "name": "estimateTokens",
                       "target": {
                         "file": "packages/kernel/src/index.ts"
                       }
                     },
                     {
-                      "line": 119,
+                      "line": 123,
                       "name": "resolveRefPath",
                       "target": {
                         "file": "packages/memories/src/paths.ts"
@@ -2797,7 +3714,7 @@
                       "via": "expandIndexRefs"
                     },
                     {
-                      "line": 36,
+                      "line": 40,
                       "name": "parseFrontmatter",
                       "target": {
                         "file": "packages/kernel/src/index.ts"
@@ -2805,7 +3722,7 @@
                       "via": "detectSubindex"
                     },
                     {
-                      "line": 171,
+                      "line": 175,
                       "name": "parseMemoryMd",
                       "target": {
                         "file": "packages/memories/src/parser.ts"
@@ -2813,7 +3730,7 @@
                       "via": "expandIndexRefs"
                     },
                     {
-                      "line": 191,
+                      "line": 195,
                       "name": "estimateTokens",
                       "target": {
                         "file": "packages/kernel/src/index.ts"
@@ -2830,7 +3747,7 @@
                 {
                   "inner": [
                     {
-                      "line": 216,
+                      "line": 267,
                       "name": "parseFrontmatter",
                       "target": {
                         "file": "packages/kernel/src/index.ts"
@@ -2838,28 +3755,36 @@
                       "via": "resolveStoreIdSource"
                     },
                     {
-                      "line": 256,
+                      "line": 198,
+                      "name": "parseMemoryMd",
+                      "target": {
+                        "file": "packages/memories/src/parser.ts"
+                      },
+                      "via": "linksNamedSubindex"
+                    },
+                    {
+                      "line": 311,
                       "name": "resolveRefPath",
                       "target": {
                         "file": "packages/memories/src/paths.ts"
                       }
                     },
                     {
-                      "line": 289,
+                      "line": 344,
                       "name": "detectSubindex",
                       "target": {
                         "file": "packages/memories/src/analyze.ts"
                       }
                     },
                     {
-                      "line": 293,
+                      "line": 348,
                       "name": "parseFrontmatter",
                       "target": {
                         "file": "packages/kernel/src/index.ts"
                       }
                     },
                     {
-                      "line": 409,
+                      "line": 464,
                       "name": "extractKeywords",
                       "target": {
                         "file": "packages/memories/src/analyze.ts"
@@ -2867,7 +3792,7 @@
                       "via": "entryFromFrontmatter"
                     },
                     {
-                      "line": 436,
+                      "line": 491,
                       "name": "estimateTokens",
                       "target": {
                         "file": "packages/kernel/src/index.ts"
@@ -2875,7 +3800,7 @@
                       "via": "entryFromFrontmatter"
                     },
                     {
-                      "line": 456,
+                      "line": 511,
                       "name": "extractKeywords",
                       "target": {
                         "file": "packages/memories/src/analyze.ts"
@@ -2883,7 +3808,7 @@
                       "via": "entryFromContent"
                     },
                     {
-                      "line": 471,
+                      "line": 526,
                       "name": "estimateTokens",
                       "target": {
                         "file": "packages/kernel/src/index.ts"
@@ -2900,7 +3825,7 @@
                 {
                   "inner": [
                     {
-                      "line": 54,
+                      "line": 58,
                       "name": "parseFrontmatter",
                       "target": {
                         "file": "packages/kernel/src/index.ts"
@@ -2908,42 +3833,42 @@
                       "via": "resolveStoreLimitOptIn"
                     },
                     {
-                      "line": 231,
+                      "line": 234,
                       "name": "resolveStoreIdSource",
                       "target": {
                         "file": "packages/memories/src/index-gen.ts"
                       }
                     },
                     {
-                      "line": 233,
+                      "line": 236,
                       "name": "nameToId",
                       "target": {
                         "file": "packages/memories/src/index-gen.ts"
                       }
                     },
                     {
-                      "line": 236,
+                      "line": 239,
                       "name": "resolveRefPath",
                       "target": {
                         "file": "packages/memories/src/paths.ts"
                       }
                     },
                     {
-                      "line": 240,
+                      "line": 243,
                       "name": "parseFrontmatter",
                       "target": {
                         "file": "packages/kernel/src/index.ts"
                       }
                     },
                     {
-                      "line": 242,
+                      "line": 245,
                       "name": "hasExplicitId",
                       "target": {
                         "file": "packages/memories/src/index-gen.ts"
                       }
                     },
                     {
-                      "line": 246,
+                      "line": 249,
                       "name": "nameToId",
                       "target": {
                         "file": "packages/memories/src/index-gen.ts"
@@ -2959,7 +3884,7 @@
                 {
                   "inner": [
                     {
-                      "line": 294,
+                      "line": 297,
                       "name": "validateIndex",
                       "target": {
                         "file": "packages/kernel/src/index.ts"
@@ -3083,33 +4008,101 @@
             "hasExplicitId",
             "hasExplicitPriority",
             "nameToId",
+            "readExplicitId",
+            "readExplicitPriority",
             "resolveStoreIdSource"
           ],
           "failurePaths": [
             {
-              "in": "resolveStoreIdSource",
+              "in": "linksNamedSubindex",
               "kind": "catch",
-              "line": 202
+              "line": 200
             },
             {
               "in": "resolveStoreIdSource",
               "kind": "catch",
-              "line": 211
+              "line": 253
+            },
+            {
+              "in": "resolveStoreIdSource",
+              "kind": "catch",
+              "line": 262
             }
           ],
-          "hash": "f356985a1518a8a78643ef6fa1da7cd3887aba52d616463803d33f6549d4f105",
+          "hash": "16054ad362f83a5a7158eea70c3d598d6d8a3cfe6413079a2d47983b7bab5749",
+          "importNames": [
+            {
+              "form": "import",
+              "line": 10,
+              "names": [
+                {
+                  "name": "estimateTokens"
+                },
+                {
+                  "name": "parseFrontmatter"
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout",
+              "specifier": "@mcptoolshop/ai-loadout",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 11,
+              "names": [
+                {
+                  "name": "LoadoutEntry",
+                  "type": true
+                },
+                {
+                  "name": "Budget",
+                  "type": true
+                },
+                {
+                  "name": "Frontmatter",
+                  "type": true
+                },
+                {
+                  "name": "Priority",
+                  "type": true
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout",
+              "specifier": "@mcptoolshop/ai-loadout",
+              "typeOnly": true
+            },
+            {
+              "form": "import",
+              "line": 12,
+              "names": [
+                {
+                  "name": "DEFAULT_TRIGGERS"
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout",
+              "specifier": "@mcptoolshop/ai-loadout",
+              "typeOnly": false
+            }
+          ],
           "importsFiles": [
             "packages/kernel/src/index.ts",
             "packages/memories/src/analyze.ts",
+            "packages/memories/src/parser.ts",
             "packages/memories/src/paths.ts",
             "packages/memories/src/types.ts"
+          ],
+          "packages": [
+            {
+              "manifest": "packages/memories/package.json",
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout"
+            }
           ],
           "path": "packages/memories/src/index-gen.ts",
           "sequences": [
             {
               "calls": [
                 {
-                  "line": 22,
+                  "line": 23,
                   "name": "extractKeywords",
                   "target": {
                     "file": "packages/memories/src/analyze.ts"
@@ -3124,11 +4117,34 @@
             {
               "calls": [
                 {
-                  "line": 216,
+                  "line": 198,
+                  "name": "parseMemoryMd",
+                  "target": {
+                    "file": "packages/memories/src/parser.ts"
+                  }
+                }
+              ],
+              "exported": false,
+              "invokedAtTopLevel": false,
+              "isDefaultExport": false,
+              "name": "linksNamedSubindex"
+            },
+            {
+              "calls": [
+                {
+                  "line": 267,
                   "name": "parseFrontmatter",
                   "target": {
                     "file": "packages/kernel/src/index.ts"
                   }
+                },
+                {
+                  "line": 198,
+                  "name": "parseMemoryMd",
+                  "target": {
+                    "file": "packages/memories/src/parser.ts"
+                  },
+                  "via": "linksNamedSubindex"
                 }
               ],
               "exported": true,
@@ -3139,7 +4155,7 @@
             {
               "calls": [
                 {
-                  "line": 216,
+                  "line": 267,
                   "name": "parseFrontmatter",
                   "target": {
                     "file": "packages/kernel/src/index.ts"
@@ -3147,28 +4163,36 @@
                   "via": "resolveStoreIdSource"
                 },
                 {
-                  "line": 256,
+                  "line": 198,
+                  "name": "parseMemoryMd",
+                  "target": {
+                    "file": "packages/memories/src/parser.ts"
+                  },
+                  "via": "linksNamedSubindex"
+                },
+                {
+                  "line": 311,
                   "name": "resolveRefPath",
                   "target": {
                     "file": "packages/memories/src/paths.ts"
                   }
                 },
                 {
-                  "line": 289,
+                  "line": 344,
                   "name": "detectSubindex",
                   "target": {
                     "file": "packages/memories/src/analyze.ts"
                   }
                 },
                 {
-                  "line": 293,
+                  "line": 348,
                   "name": "parseFrontmatter",
                   "target": {
                     "file": "packages/kernel/src/index.ts"
                   }
                 },
                 {
-                  "line": 409,
+                  "line": 464,
                   "name": "extractKeywords",
                   "target": {
                     "file": "packages/memories/src/analyze.ts"
@@ -3176,7 +4200,7 @@
                   "via": "entryFromFrontmatter"
                 },
                 {
-                  "line": 436,
+                  "line": 491,
                   "name": "estimateTokens",
                   "target": {
                     "file": "packages/kernel/src/index.ts"
@@ -3184,7 +4208,7 @@
                   "via": "entryFromFrontmatter"
                 },
                 {
-                  "line": 456,
+                  "line": 511,
                   "name": "extractKeywords",
                   "target": {
                     "file": "packages/memories/src/analyze.ts"
@@ -3192,7 +4216,7 @@
                   "via": "entryFromContent"
                 },
                 {
-                  "line": 471,
+                  "line": 526,
                   "name": "estimateTokens",
                   "target": {
                     "file": "packages/kernel/src/index.ts"
@@ -3208,14 +4232,14 @@
             {
               "calls": [
                 {
-                  "line": 409,
+                  "line": 464,
                   "name": "extractKeywords",
                   "target": {
                     "file": "packages/memories/src/analyze.ts"
                   }
                 },
                 {
-                  "line": 436,
+                  "line": 491,
                   "name": "estimateTokens",
                   "target": {
                     "file": "packages/kernel/src/index.ts"
@@ -3230,14 +4254,14 @@
             {
               "calls": [
                 {
-                  "line": 456,
+                  "line": 511,
                   "name": "extractKeywords",
                   "target": {
                     "file": "packages/memories/src/analyze.ts"
                   }
                 },
                 {
-                  "line": 471,
+                  "line": 526,
                   "name": "estimateTokens",
                   "target": {
                     "file": "packages/kernel/src/index.ts"
@@ -3282,7 +4306,7 @@
           "exports": [
             "parseMemoryMd"
           ],
-          "hash": "38a3c971c1c56d86ae695eff1530a6eeb75420056a6fe851019163cbe72bf231",
+          "hash": "9c24aebb8bd542ec94ecb456ade3a327aa12676ea5d2119a03bc8d2725aec25a",
           "importOrder": [
             "packages/memories/src/types.ts",
             "packages/memories/src/index-gen.ts"
@@ -3402,6 +4426,25 @@
             }
           ],
           "hash": "d2319ddbeadf0c04845aeee9e2c61f4430bacfd777e91f1ec5ce88b5cad51e34",
+          "importNames": [
+            {
+              "form": "import",
+              "line": 25,
+              "names": [
+                {
+                  "name": "LoadoutEntry",
+                  "type": true
+                },
+                {
+                  "name": "Priority",
+                  "type": true
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout",
+              "specifier": "@mcptoolshop/ai-loadout",
+              "typeOnly": true
+            }
+          ],
           "importsFiles": [
             "packages/kernel/src/index.ts",
             "packages/memories/src/analyze.ts",
@@ -3409,6 +4452,12 @@
             "packages/memories/src/parser.ts",
             "packages/memories/src/paths.ts",
             "packages/memories/src/types.ts"
+          ],
+          "packages": [
+            {
+              "manifest": "packages/memories/package.json",
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout"
+            }
           ],
           "path": "packages/memories/src/split.ts",
           "sequences": [
@@ -3564,6 +4613,20 @@
             }
           ],
           "hash": "09713889c6b19021b8808b211217c3acde2601f69618f6c7f952824bb56bab1f",
+          "importNames": [
+            {
+              "form": "import",
+              "line": 11,
+              "names": [
+                {
+                  "name": "parseFrontmatter"
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout",
+              "specifier": "@mcptoolshop/ai-loadout",
+              "typeOnly": false
+            }
+          ],
           "importOrder": [
             "packages/kernel/src/index.ts",
             "packages/memories/src/parser.ts",
@@ -3578,10 +4641,16 @@
             "packages/memories/src/paths.ts",
             "packages/memories/src/validate.ts"
           ],
+          "packages": [
+            {
+              "manifest": "packages/memories/package.json",
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout"
+            }
+          ],
           "path": "packages/memories/src/sync.ts"
         },
         {
-          "hash": "43224c2ee8f1fe92a115e92073c1cb858cc3781a75b9fc7ecefe944dea1d69de",
+          "hash": "2a93001dd9147ff4b7caefdc20c79b861f2677d56bf14b519333a46c777e93e7",
           "importsFiles": [
             "packages/memories/src/analyze.ts"
           ],
@@ -3662,7 +4731,24 @@
           "testFramework": "node --test"
         },
         {
-          "hash": "d4dc4a282f726680664fe10794f7ef8c5884451c2cffb7ccb3ad9165805f8365",
+          "hash": "7a4ce132eed501f7f6629457f371b5094599d6fa257f5274b32abb1376dc609d",
+          "importNames": [
+            {
+              "form": "import",
+              "line": 7,
+              "names": [
+                {
+                  "name": "matchLoadout"
+                },
+                {
+                  "name": "parseFrontmatter"
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout",
+              "specifier": "@mcptoolshop/ai-loadout",
+              "typeOnly": false
+            }
+          ],
           "importOrder": [
             "packages/kernel/src/index.ts",
             "packages/memories/src/analyze.ts",
@@ -3677,11 +4763,17 @@
             "packages/memories/src/sync.ts",
             "packages/memories/src/validate.ts"
           ],
+          "packages": [
+            {
+              "manifest": "packages/memories/package.json",
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout"
+            }
+          ],
           "path": "packages/memories/src/tests/index-gen.test.ts",
           "testFramework": "node --test"
         },
         {
-          "hash": "92b1ed8f6e93d09baa92830bc1e223df695416efec496d6dff05e607b76443fb",
+          "hash": "ee8a3405933b13185fb80b0bdee3653537be45e2535f536928a3884133189b36",
           "importOrder": [
             "packages/memories/src/parser.ts",
             "packages/memories/src/analyze.ts",
@@ -3714,7 +4806,7 @@
           "testFramework": "node --test"
         },
         {
-          "hash": "569f4044b5ad971366c0d80138debf090ae9ac12d4bfde519e25ce2f24b6745c",
+          "hash": "1f0c4fd61393b64c929d3970ddf020622158d4593cdb81cfe53c5a9bb712e106",
           "importsFiles": [
             "packages/memories/src/analyze.ts",
             "packages/memories/src/index-gen.ts",
@@ -3725,8 +4817,116 @@
         },
         {
           "hash": "326bad9958bbd716ddc54585fac65748ae9448f370362881ec3b51ef67d34f2b",
+          "importNames": [
+            {
+              "form": "reexport",
+              "line": 8,
+              "names": [
+                {
+                  "name": "Priority",
+                  "type": true
+                },
+                {
+                  "name": "Triggers",
+                  "type": true
+                },
+                {
+                  "name": "LoadMode",
+                  "type": true
+                },
+                {
+                  "name": "LoadoutEntry",
+                  "type": true
+                },
+                {
+                  "name": "Budget",
+                  "type": true
+                },
+                {
+                  "name": "LoadoutIndex",
+                  "type": true
+                },
+                {
+                  "name": "Frontmatter",
+                  "type": true
+                },
+                {
+                  "name": "MatchResult",
+                  "type": true
+                },
+                {
+                  "name": "ValidationIssue",
+                  "type": true
+                },
+                {
+                  "name": "IssueSeverity",
+                  "type": true
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout",
+              "specifier": "@mcptoolshop/ai-loadout",
+              "typeOnly": true
+            },
+            {
+              "form": "reexport",
+              "line": 21,
+              "names": [
+                {
+                  "name": "DEFAULT_TRIGGERS"
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout",
+              "specifier": "@mcptoolshop/ai-loadout",
+              "typeOnly": false
+            },
+            {
+              "form": "type-import",
+              "line": 45,
+              "names": [
+                {
+                  "name": "Priority",
+                  "type": true
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout",
+              "specifier": "@mcptoolshop/ai-loadout",
+              "typeOnly": true
+            },
+            {
+              "form": "type-import",
+              "line": 88,
+              "names": [
+                {
+                  "name": "*",
+                  "type": true
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout",
+              "specifier": "@mcptoolshop/ai-loadout",
+              "typeOnly": true
+            },
+            {
+              "form": "type-import",
+              "line": 89,
+              "names": [
+                {
+                  "name": "Budget",
+                  "type": true
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout",
+              "specifier": "@mcptoolshop/ai-loadout",
+              "typeOnly": true
+            }
+          ],
           "importsFiles": [
             "packages/kernel/src/index.ts"
+          ],
+          "packages": [
+            {
+              "manifest": "packages/memories/package.json",
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout"
+            }
           ],
           "path": "packages/memories/src/types.ts"
         },
@@ -3742,32 +4942,68 @@
             {
               "in": "resolveStoreLimitOptIn",
               "kind": "catch",
-              "line": 95
+              "line": 98
             },
             {
               "in": "validateMemory",
               "kind": "catch",
-              "line": 168
+              "line": 171
             },
             {
               "in": "validateMemory",
               "kind": "catch",
-              "line": 269
+              "line": 272
             }
           ],
-          "hash": "abb9838af6e3050e8aab0012253b90eabafd2f17c825cfb1a295a68ffdbd1322",
+          "hash": "28e059c4c8faaa28b31a1be3ce1aebcec5491db4c8508f89850bcefce6815435",
+          "importNames": [
+            {
+              "form": "import",
+              "line": 12,
+              "names": [
+                {
+                  "name": "validateIndex"
+                },
+                {
+                  "name": "parseFrontmatter"
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout",
+              "specifier": "@mcptoolshop/ai-loadout",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 13,
+              "names": [
+                {
+                  "name": "ValidationIssue",
+                  "type": true
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout",
+              "specifier": "@mcptoolshop/ai-loadout",
+              "typeOnly": true
+            }
+          ],
           "importsFiles": [
             "packages/kernel/src/index.ts",
             "packages/memories/src/index-gen.ts",
             "packages/memories/src/paths.ts",
             "packages/memories/src/types.ts"
           ],
+          "packages": [
+            {
+              "manifest": "packages/memories/package.json",
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout"
+            }
+          ],
           "path": "packages/memories/src/validate.ts",
           "sequences": [
             {
               "calls": [
                 {
-                  "line": 54,
+                  "line": 58,
                   "name": "parseFrontmatter",
                   "target": {
                     "file": "packages/kernel/src/index.ts"
@@ -3782,7 +5018,7 @@
             {
               "calls": [
                 {
-                  "line": 54,
+                  "line": 58,
                   "name": "parseFrontmatter",
                   "target": {
                     "file": "packages/kernel/src/index.ts"
@@ -3790,42 +5026,42 @@
                   "via": "resolveStoreLimitOptIn"
                 },
                 {
-                  "line": 231,
+                  "line": 234,
                   "name": "resolveStoreIdSource",
                   "target": {
                     "file": "packages/memories/src/index-gen.ts"
                   }
                 },
                 {
-                  "line": 233,
+                  "line": 236,
                   "name": "nameToId",
                   "target": {
                     "file": "packages/memories/src/index-gen.ts"
                   }
                 },
                 {
-                  "line": 236,
+                  "line": 239,
                   "name": "resolveRefPath",
                   "target": {
                     "file": "packages/memories/src/paths.ts"
                   }
                 },
                 {
-                  "line": 240,
+                  "line": 243,
                   "name": "parseFrontmatter",
                   "target": {
                     "file": "packages/kernel/src/index.ts"
                   }
                 },
                 {
-                  "line": 242,
+                  "line": 245,
                   "name": "hasExplicitId",
                   "target": {
                     "file": "packages/memories/src/index-gen.ts"
                   }
                 },
                 {
-                  "line": 246,
+                  "line": 249,
                   "name": "nameToId",
                   "target": {
                     "file": "packages/memories/src/index-gen.ts"
@@ -3840,7 +5076,7 @@
             {
               "calls": [
                 {
-                  "line": 294,
+                  "line": 297,
                   "name": "validateIndex",
                   "target": {
                     "file": "packages/kernel/src/index.ts"
@@ -3981,7 +5217,11 @@
           "path": ".gitignore"
         },
         {
-          "hash": "d5ff6a6382f773db85fa0d951c6b8540c7bf699a11fe3ae7d82b7cdd7957199b",
+          "hash": "7aab7e705ccf0b10e540733bb4de60e32bb386c2f400192861903292cf156840",
+          "path": ".polyglot-pins.json"
+        },
+        {
+          "hash": "01dae97d3a9eacf2900d4fe0d1f9641330b1746326620a91c71ef4c29bf538f2",
           "path": "CHANGELOG.md"
         },
         {
@@ -3989,23 +5229,23 @@
           "path": "LICENSE"
         },
         {
-          "hash": "d1cac1f0da085d4c642660698e511d50693b77312267db0bc4360e1a8c532c04",
+          "hash": "ccdfac17cb9c92639b96686596c9440ee88be5a64e8f3be395910587800e5f69",
           "path": "README.es.md"
         },
         {
-          "hash": "08f62c0b5fee6ece2beea93d0889a913bd52c371ed6241bd89d576b87b0b3bed",
+          "hash": "0ee2051792ab319d2d1738fe46f4a1e57339e356ba5a22aab2399b46365bc1e2",
           "path": "README.fr.md"
         },
         {
-          "hash": "042cb5ac4418e94de5a2eee7a887c74a0e679ff407844b4ec76b2d22c98e7330",
+          "hash": "2d4ed4513de8defe6dd553759711e564beb249f08348da5bf04cee62704a41d1",
           "path": "README.hi.md"
         },
         {
-          "hash": "728ab8562ea11cc6ad786ac4f702beeacd0ea545127ffa620b0c042e96aa8236",
+          "hash": "2943169d67d931e4d31226cf046246c87b65b2038b67d15ddf0aad27803fd9b0",
           "path": "README.it.md"
         },
         {
-          "hash": "8d3480b5f78603007d4c98dc73573b69746ab779a69f7e7203f619df4d3345c0",
+          "hash": "d63c3999963a9e649bf90a0c412efe46b9a250ce7634d95bfa02ca256bdf9612",
           "path": "README.ja.md"
         },
         {
@@ -4013,11 +5253,11 @@
           "path": "README.md"
         },
         {
-          "hash": "31e4a9f194088031da2d578c6cbfecf94003fb0711425b5715f124d01f19ef55",
+          "hash": "3f4d0b7a8fd0ae1f37fe1b1591166ef263b91b06b901d631220bfb8bba7e94b6",
           "path": "README.pt-BR.md"
         },
         {
-          "hash": "e3265a1490650090946b1b89794bc680ceb38fc2bba622c0524e81966ddbbbbf",
+          "hash": "c513d92d25cea5f812693a2f71f50826c059da634fd4d7bf47ac3e8023dc9c50",
           "path": "README.zh.md"
         },
         {
@@ -4045,11 +5285,11 @@
           "path": "logo.png"
         },
         {
-          "hash": "fccc4909c5b397cfde88eb75496607f64e3092ce19c8b933341945d258d0c7c8",
+          "hash": "7ae188323677763d5c4dd098cacea57c6ad6acd1d663455105a78ede5211753c",
           "path": "package-lock.json"
         },
         {
-          "hash": "d1752f4453871740299880e84347f9e2a5091bcec833321bbeed8c68f6da7b42",
+          "hash": "a4aa290d4c08e46fdc2ba587f3f6bdd0d1e46c6968bba122c9be2f68ddb5f195",
           "path": "package.json"
         },
         {
@@ -4336,10 +5576,62 @@
         },
         {
           "hash": "ee2b1044de40a4c597ed739379d0dd957e397b6679c567454ff55e6c740701e3",
+          "importNames": [
+            {
+              "form": "import",
+              "line": 2,
+              "names": [
+                {
+                  "name": "defineConfig"
+                }
+              ],
+              "purl": "pkg:npm/astro",
+              "specifier": "astro/config",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 3,
+              "names": [
+                {
+                  "name": "default"
+                }
+              ],
+              "purl": "pkg:npm/%40astrojs/starlight",
+              "specifier": "@astrojs/starlight",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 4,
+              "names": [
+                {
+                  "name": "default"
+                }
+              ],
+              "purl": "pkg:npm/%40tailwindcss/vite",
+              "specifier": "@tailwindcss/vite",
+              "typeOnly": false
+            }
+          ],
+          "packages": [
+            {
+              "manifest": "packages/rules/site/package.json",
+              "purl": "pkg:npm/%40astrojs/starlight"
+            },
+            {
+              "manifest": "packages/rules/site/package.json",
+              "purl": "pkg:npm/%40tailwindcss/vite"
+            },
+            {
+              "manifest": "packages/rules/site/package.json",
+              "purl": "pkg:npm/astro"
+            }
+          ],
           "path": "packages/rules/site/astro.config.mjs"
         },
         {
-          "hash": "0607a19c4f60b635244a906c7ad2424359b50e20c4a83bc140f202abce4a941e",
+          "hash": "2de9d46a24d0be6fe14fdaf6aa6a4e707f34d0b59b9a527605f7a8a000b6b6be",
           "path": "packages/rules/site/package-lock.json"
         },
         {
@@ -4349,6 +5641,38 @@
         {
           "constantOnly": true,
           "hash": "ee756dfba4122d2acc94a39b2555d9f200fff56a87a8c0b10f9cd01df26a8b62",
+          "importNames": [
+            {
+              "form": "import",
+              "line": 2,
+              "names": [
+                {
+                  "name": "docsLoader"
+                }
+              ],
+              "purl": "pkg:npm/%40astrojs/starlight",
+              "specifier": "@astrojs/starlight/loaders",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 3,
+              "names": [
+                {
+                  "name": "docsSchema"
+                }
+              ],
+              "purl": "pkg:npm/%40astrojs/starlight",
+              "specifier": "@astrojs/starlight/schema",
+              "typeOnly": false
+            }
+          ],
+          "packages": [
+            {
+              "manifest": "packages/rules/site/package.json",
+              "purl": "pkg:npm/%40astrojs/starlight"
+            }
+          ],
           "path": "packages/rules/site/src/content.config.ts"
         },
         {
@@ -4377,6 +5701,92 @@
         },
         {
           "hash": "391533713539035d3c92282579d43de0f137067867fdb502d7eaea3c74601d2a",
+          "importNames": [
+            {
+              "form": "import",
+              "line": 3,
+              "names": [
+                {
+                  "name": "default"
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/site-theme",
+              "specifier": "@mcptoolshop/site-theme/components/BaseLayout.astro",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 4,
+              "names": [
+                {
+                  "name": "default"
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/site-theme",
+              "specifier": "@mcptoolshop/site-theme/components/Hero.astro",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 5,
+              "names": [
+                {
+                  "name": "default"
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/site-theme",
+              "specifier": "@mcptoolshop/site-theme/components/Section.astro",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 6,
+              "names": [
+                {
+                  "name": "default"
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/site-theme",
+              "specifier": "@mcptoolshop/site-theme/components/FeatureGrid.astro",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 7,
+              "names": [
+                {
+                  "name": "default"
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/site-theme",
+              "specifier": "@mcptoolshop/site-theme/components/DataTable.astro",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 8,
+              "names": [
+                {
+                  "name": "default"
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/site-theme",
+              "specifier": "@mcptoolshop/site-theme/components/CodeCardGrid.astro",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 9,
+              "names": [
+                {
+                  "name": "default"
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/site-theme",
+              "specifier": "@mcptoolshop/site-theme/components/ApiList.astro",
+              "typeOnly": false
+            }
+          ],
           "importOrder": [
             "packages/rules/site/src/styles/global.css",
             "packages/rules/site/src/site-config.ts"
@@ -4385,11 +5795,38 @@
             "packages/rules/site/src/site-config.ts",
             "packages/rules/site/src/styles/global.css"
           ],
+          "packages": [
+            {
+              "manifest": "packages/rules/site/package.json",
+              "purl": "pkg:npm/%40mcptoolshop/site-theme"
+            }
+          ],
           "path": "packages/rules/site/src/pages/index.astro"
         },
         {
           "constantOnly": true,
           "hash": "f5176aab2d634a08bfcbdc30f51bfb80d57508fe7154c2a1991cc79bcb62d5e5",
+          "importNames": [
+            {
+              "form": "import",
+              "line": 1,
+              "names": [
+                {
+                  "name": "SiteConfig",
+                  "type": true
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/site-theme",
+              "specifier": "@mcptoolshop/site-theme",
+              "typeOnly": true
+            }
+          ],
+          "packages": [
+            {
+              "manifest": "packages/rules/site/package.json",
+              "purl": "pkg:npm/%40mcptoolshop/site-theme"
+            }
+          ],
           "path": "packages/rules/site/src/site-config.ts"
         },
         {
@@ -5132,9 +6569,56 @@
             "parseSections"
           ],
           "hash": "ffd15427cb65da6c14af5c25958f293b61c96ff11959572df5b591e8bddf6b40",
+          "importNames": [
+            {
+              "form": "import",
+              "line": 14,
+              "names": [
+                {
+                  "name": "estimateTokens"
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout",
+              "specifier": "@mcptoolshop/ai-loadout",
+              "typeOnly": false
+            },
+            {
+              "form": "reexport",
+              "line": 18,
+              "names": [
+                {
+                  "name": "estimateTokens"
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout",
+              "specifier": "@mcptoolshop/ai-loadout",
+              "typeOnly": false
+            },
+            {
+              "form": "reexport",
+              "line": 19,
+              "names": [
+                {
+                  "name": "parseFrontmatter"
+                },
+                {
+                  "name": "serializeFrontmatter"
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout",
+              "specifier": "@mcptoolshop/ai-loadout",
+              "typeOnly": false
+            }
+          ],
           "importsFiles": [
             "packages/kernel/src/index.ts",
             "packages/rules/src/types.ts"
+          ],
+          "packages": [
+            {
+              "manifest": "packages/rules/package.json",
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout"
+            }
           ],
           "path": "packages/rules/src/parser.ts"
         },
@@ -5651,8 +7135,99 @@
         },
         {
           "hash": "6da33d7ec1b9523ccdd46d80a1661826d0f4e38ce3d83ce9f89051923564f13b",
+          "importNames": [
+            {
+              "form": "reexport",
+              "line": 10,
+              "names": [
+                {
+                  "name": "Priority",
+                  "type": true
+                },
+                {
+                  "name": "Triggers",
+                  "type": true
+                },
+                {
+                  "name": "LoadoutEntry",
+                  "type": true
+                },
+                {
+                  "name": "LoadoutIndex",
+                  "type": true
+                },
+                {
+                  "name": "Budget",
+                  "type": true
+                },
+                {
+                  "name": "Frontmatter",
+                  "type": true
+                },
+                {
+                  "name": "IssueSeverity",
+                  "type": true
+                },
+                {
+                  "name": "ValidationIssue",
+                  "type": true
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout",
+              "specifier": "@mcptoolshop/ai-loadout",
+              "typeOnly": true
+            },
+            {
+              "form": "reexport",
+              "line": 21,
+              "names": [
+                {
+                  "name": "DEFAULT_TRIGGERS"
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout",
+              "specifier": "@mcptoolshop/ai-loadout",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 24,
+              "names": [
+                {
+                  "name": "Priority",
+                  "type": true
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout",
+              "specifier": "@mcptoolshop/ai-loadout",
+              "typeOnly": true
+            },
+            {
+              "form": "import",
+              "line": 29,
+              "names": [
+                {
+                  "name": "LoadoutEntry",
+                  "type": true
+                },
+                {
+                  "name": "LoadoutIndex",
+                  "type": true
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout",
+              "specifier": "@mcptoolshop/ai-loadout",
+              "typeOnly": true
+            }
+          ],
           "importsFiles": [
             "packages/kernel/src/index.ts"
+          ],
+          "packages": [
+            {
+              "manifest": "packages/rules/package.json",
+              "purl": "pkg:npm/%40mcptoolshop/ai-loadout"
+            }
           ],
           "path": "packages/rules/src/types.ts"
         },
@@ -5839,10 +7414,62 @@
       "files": [
         {
           "hash": "81d8bbf5493cb388306b1a9a2479d7028644bd0134b7a0ac59941ab2cd22dd5f",
+          "importNames": [
+            {
+              "form": "import",
+              "line": 2,
+              "names": [
+                {
+                  "name": "defineConfig"
+                }
+              ],
+              "purl": "pkg:npm/astro",
+              "specifier": "astro/config",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 3,
+              "names": [
+                {
+                  "name": "default"
+                }
+              ],
+              "purl": "pkg:npm/%40astrojs/starlight",
+              "specifier": "@astrojs/starlight",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 4,
+              "names": [
+                {
+                  "name": "default"
+                }
+              ],
+              "purl": "pkg:npm/%40tailwindcss/vite",
+              "specifier": "@tailwindcss/vite",
+              "typeOnly": false
+            }
+          ],
+          "packages": [
+            {
+              "manifest": "site/package.json",
+              "purl": "pkg:npm/%40astrojs/starlight"
+            },
+            {
+              "manifest": "site/package.json",
+              "purl": "pkg:npm/%40tailwindcss/vite"
+            },
+            {
+              "manifest": "site/package.json",
+              "purl": "pkg:npm/astro"
+            }
+          ],
           "path": "site/astro.config.mjs"
         },
         {
-          "hash": "0607a19c4f60b635244a906c7ad2424359b50e20c4a83bc140f202abce4a941e",
+          "hash": "c7c4430187f65ae5492eb9b95e4662ad80a1ec0e0a07c487461e14e709a3d466",
           "path": "site/package-lock.json"
         },
         {
@@ -5856,6 +7483,38 @@
         {
           "constantOnly": true,
           "hash": "ee756dfba4122d2acc94a39b2555d9f200fff56a87a8c0b10f9cd01df26a8b62",
+          "importNames": [
+            {
+              "form": "import",
+              "line": 2,
+              "names": [
+                {
+                  "name": "docsLoader"
+                }
+              ],
+              "purl": "pkg:npm/%40astrojs/starlight",
+              "specifier": "@astrojs/starlight/loaders",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 3,
+              "names": [
+                {
+                  "name": "docsSchema"
+                }
+              ],
+              "purl": "pkg:npm/%40astrojs/starlight",
+              "specifier": "@astrojs/starlight/schema",
+              "typeOnly": false
+            }
+          ],
+          "packages": [
+            {
+              "manifest": "site/package.json",
+              "purl": "pkg:npm/%40astrojs/starlight"
+            }
+          ],
           "path": "site/src/content.config.ts"
         },
         {
@@ -5884,6 +7543,92 @@
         },
         {
           "hash": "391533713539035d3c92282579d43de0f137067867fdb502d7eaea3c74601d2a",
+          "importNames": [
+            {
+              "form": "import",
+              "line": 3,
+              "names": [
+                {
+                  "name": "default"
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/site-theme",
+              "specifier": "@mcptoolshop/site-theme/components/BaseLayout.astro",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 4,
+              "names": [
+                {
+                  "name": "default"
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/site-theme",
+              "specifier": "@mcptoolshop/site-theme/components/Hero.astro",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 5,
+              "names": [
+                {
+                  "name": "default"
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/site-theme",
+              "specifier": "@mcptoolshop/site-theme/components/Section.astro",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 6,
+              "names": [
+                {
+                  "name": "default"
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/site-theme",
+              "specifier": "@mcptoolshop/site-theme/components/FeatureGrid.astro",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 7,
+              "names": [
+                {
+                  "name": "default"
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/site-theme",
+              "specifier": "@mcptoolshop/site-theme/components/DataTable.astro",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 8,
+              "names": [
+                {
+                  "name": "default"
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/site-theme",
+              "specifier": "@mcptoolshop/site-theme/components/CodeCardGrid.astro",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 9,
+              "names": [
+                {
+                  "name": "default"
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/site-theme",
+              "specifier": "@mcptoolshop/site-theme/components/ApiList.astro",
+              "typeOnly": false
+            }
+          ],
           "importOrder": [
             "site/src/styles/global.css",
             "site/src/site-config.ts"
@@ -5892,11 +7637,38 @@
             "site/src/site-config.ts",
             "site/src/styles/global.css"
           ],
+          "packages": [
+            {
+              "manifest": "site/package.json",
+              "purl": "pkg:npm/%40mcptoolshop/site-theme"
+            }
+          ],
           "path": "site/src/pages/index.astro"
         },
         {
           "constantOnly": true,
           "hash": "8ac4ace14bfb487a766ef98329296bb221eedefe6ccb0de1084bcf95af4c91b0",
+          "importNames": [
+            {
+              "form": "import",
+              "line": 1,
+              "names": [
+                {
+                  "name": "SiteConfig",
+                  "type": true
+                }
+              ],
+              "purl": "pkg:npm/%40mcptoolshop/site-theme",
+              "specifier": "@mcptoolshop/site-theme",
+              "typeOnly": true
+            }
+          ],
+          "packages": [
+            {
+              "manifest": "site/package.json",
+              "purl": "pkg:npm/%40mcptoolshop/site-theme"
+            }
+          ],
           "path": "site/src/site-config.ts"
         },
         {
@@ -7001,10 +8773,10 @@
       "to": "kernel"
     }
   ],
-  "engine": "1.26.0",
+  "engine": "1.28.0",
   "generatedFrom": {
-    "commit": "63c68310002afbdedf0e6dd732b42ab55525dc34",
-    "tracked": 389
+    "commit": "8e9a4c5fc6bd19f2aad34894f5318200f72eef16",
+    "tracked": 390
   },
   "landings": [
     {
@@ -7523,7 +9295,507 @@
       "writers": []
     }
   ],
+  "manifests": [
+    {
+      "name": "loadout-hook",
+      "path": "apps/hook/package.json",
+      "private": true,
+      "role": "member",
+      "roleFrom": "workspaces in package.json",
+      "version": "1.0.0"
+    },
+    {
+      "name": "loadout-os",
+      "path": "package.json",
+      "private": true,
+      "role": "root",
+      "roleFrom": "the root manifest",
+      "version": "0.0.0"
+    },
+    {
+      "name": "@mcptoolshop/loadout-os",
+      "path": "packages/cli/package.json",
+      "role": "member",
+      "roleFrom": "workspaces in package.json",
+      "version": "1.2.1"
+    },
+    {
+      "name": "@mcptoolshop/ai-loadout",
+      "path": "packages/kernel/package.json",
+      "role": "member",
+      "roleFrom": "workspaces in package.json",
+      "version": "1.4.3"
+    },
+    {
+      "name": "site",
+      "path": "packages/kernel/site/package.json",
+      "private": true,
+      "role": "other",
+      "roleFrom": "no workspace lists it and no install step Atlas reads runs in its directory",
+      "version": "0.0.1"
+    },
+    {
+      "name": "@mcptoolshop/claude-memories",
+      "path": "packages/memories/package.json",
+      "role": "member",
+      "roleFrom": "workspaces in package.json",
+      "version": "1.0.3"
+    },
+    {
+      "name": "site",
+      "path": "packages/memories/site/package.json",
+      "private": true,
+      "role": "other",
+      "roleFrom": "no workspace lists it and no install step Atlas reads runs in its directory",
+      "version": "0.0.1"
+    },
+    {
+      "name": "@mcptoolshop/claude-rules",
+      "path": "packages/rules/package.json",
+      "role": "member",
+      "roleFrom": "workspaces in package.json",
+      "version": "1.2.2"
+    },
+    {
+      "name": "site",
+      "path": "packages/rules/site/package.json",
+      "private": true,
+      "role": "other",
+      "roleFrom": "no workspace lists it and no install step Atlas reads runs in its directory",
+      "version": "0.0.1"
+    },
+    {
+      "name": "site",
+      "path": "site/package.json",
+      "private": true,
+      "role": "installed",
+      "roleFrom": "door CI, job deploy-pages, step Install site dependencies: npm ci in site",
+      "version": "0.0.1"
+    }
+  ],
   "overlaps": [],
+  "packageDependencies": [
+    {
+      "field": "devDependencies",
+      "kind": "workspace",
+      "kindFrom": "the lockfile links it from the tree",
+      "manifest": "apps/hook/package.json",
+      "name": "@mcptoolshop/ai-loadout",
+      "purl": "pkg:npm/%40mcptoolshop/ai-loadout",
+      "range": "^1.4.3",
+      "unknown": "package-lock.json links @mcptoolshop/ai-loadout from packages/kernel",
+      "version": null
+    },
+    {
+      "field": "devDependencies",
+      "kind": "registry",
+      "manifest": "apps/hook/package.json",
+      "name": "esbuild",
+      "purl": "pkg:npm/esbuild",
+      "range": "^0.28.1",
+      "version": "0.28.1",
+      "versionFrom": "package-lock.json"
+    },
+    {
+      "field": "devDependencies",
+      "kind": "workspace",
+      "kindFrom": "the lockfile links it from the tree",
+      "manifest": "packages/cli/package.json",
+      "name": "@mcptoolshop/ai-loadout",
+      "purl": "pkg:npm/%40mcptoolshop/ai-loadout",
+      "range": "^1.4.3",
+      "unknown": "package-lock.json links @mcptoolshop/ai-loadout from packages/kernel",
+      "version": null
+    },
+    {
+      "field": "devDependencies",
+      "kind": "workspace",
+      "kindFrom": "the lockfile links it from the tree",
+      "manifest": "packages/cli/package.json",
+      "name": "@mcptoolshop/claude-memories",
+      "purl": "pkg:npm/%40mcptoolshop/claude-memories",
+      "range": "^1.0.3",
+      "unknown": "package-lock.json links @mcptoolshop/claude-memories from packages/memories",
+      "version": null
+    },
+    {
+      "field": "devDependencies",
+      "kind": "workspace",
+      "kindFrom": "the lockfile links it from the tree",
+      "manifest": "packages/cli/package.json",
+      "name": "@mcptoolshop/claude-rules",
+      "purl": "pkg:npm/%40mcptoolshop/claude-rules",
+      "range": "^1.2.2",
+      "unknown": "package-lock.json links @mcptoolshop/claude-rules from packages/rules",
+      "version": null
+    },
+    {
+      "field": "devDependencies",
+      "kind": "registry",
+      "manifest": "packages/cli/package.json",
+      "name": "@types/node",
+      "purl": "pkg:npm/%40types/node",
+      "range": "^22",
+      "version": "22.19.21",
+      "versionFrom": "package-lock.json"
+    },
+    {
+      "field": "devDependencies",
+      "kind": "registry",
+      "manifest": "packages/cli/package.json",
+      "name": "c8",
+      "purl": "pkg:npm/c8",
+      "range": "^11",
+      "version": "11.0.0",
+      "versionFrom": "package-lock.json"
+    },
+    {
+      "field": "devDependencies",
+      "kind": "registry",
+      "manifest": "packages/cli/package.json",
+      "name": "esbuild",
+      "purl": "pkg:npm/esbuild",
+      "range": "^0.28.1",
+      "version": "0.28.1",
+      "versionFrom": "package-lock.json"
+    },
+    {
+      "field": "devDependencies",
+      "kind": "registry",
+      "manifest": "packages/cli/package.json",
+      "name": "typescript",
+      "purl": "pkg:npm/typescript",
+      "range": "^5.7",
+      "version": "5.9.3",
+      "versionFrom": "package-lock.json"
+    },
+    {
+      "field": "devDependencies",
+      "kind": "registry",
+      "manifest": "packages/kernel/package.json",
+      "name": "@types/node",
+      "purl": "pkg:npm/%40types/node",
+      "range": "^25.5.0",
+      "version": "25.9.3",
+      "versionFrom": "package-lock.json"
+    },
+    {
+      "field": "devDependencies",
+      "kind": "registry",
+      "manifest": "packages/kernel/package.json",
+      "name": "c8",
+      "purl": "pkg:npm/c8",
+      "range": "^11.0.0",
+      "version": "11.0.0",
+      "versionFrom": "package-lock.json"
+    },
+    {
+      "field": "devDependencies",
+      "kind": "registry",
+      "manifest": "packages/kernel/package.json",
+      "name": "typescript",
+      "purl": "pkg:npm/typescript",
+      "range": "^6.0.2",
+      "version": "6.0.3",
+      "versionFrom": "package-lock.json"
+    },
+    {
+      "field": "dependencies",
+      "kind": "registry",
+      "manifest": "packages/kernel/site/package.json",
+      "name": "@astrojs/starlight",
+      "purl": "pkg:npm/%40astrojs/starlight",
+      "range": "^0.42.1",
+      "version": "0.42.1",
+      "versionFrom": "packages/kernel/site/package-lock.json"
+    },
+    {
+      "field": "dependencies",
+      "kind": "registry",
+      "manifest": "packages/kernel/site/package.json",
+      "name": "@mcptoolshop/site-theme",
+      "purl": "pkg:npm/%40mcptoolshop/site-theme",
+      "range": "^2.2.0",
+      "version": "2.2.0",
+      "versionFrom": "packages/kernel/site/package-lock.json"
+    },
+    {
+      "field": "dependencies",
+      "kind": "registry",
+      "manifest": "packages/kernel/site/package.json",
+      "name": "@tailwindcss/vite",
+      "purl": "pkg:npm/%40tailwindcss/vite",
+      "range": "^4.2.0",
+      "version": "4.3.3",
+      "versionFrom": "packages/kernel/site/package-lock.json"
+    },
+    {
+      "field": "dependencies",
+      "kind": "registry",
+      "manifest": "packages/kernel/site/package.json",
+      "name": "astro",
+      "purl": "pkg:npm/astro",
+      "range": "^7.3.3",
+      "version": "7.4.14",
+      "versionFrom": "packages/kernel/site/package-lock.json"
+    },
+    {
+      "field": "dependencies",
+      "kind": "registry",
+      "manifest": "packages/kernel/site/package.json",
+      "name": "tailwindcss",
+      "purl": "pkg:npm/tailwindcss",
+      "range": "^4.2.0",
+      "version": "4.3.3",
+      "versionFrom": "packages/kernel/site/package-lock.json"
+    },
+    {
+      "field": "dependencies",
+      "kind": "workspace",
+      "kindFrom": "the lockfile links it from the tree",
+      "manifest": "packages/memories/package.json",
+      "name": "@mcptoolshop/ai-loadout",
+      "purl": "pkg:npm/%40mcptoolshop/ai-loadout",
+      "range": "^1.1.0",
+      "unknown": "package-lock.json links @mcptoolshop/ai-loadout from packages/kernel",
+      "version": null
+    },
+    {
+      "field": "devDependencies",
+      "kind": "registry",
+      "manifest": "packages/memories/package.json",
+      "name": "@types/node",
+      "purl": "pkg:npm/%40types/node",
+      "range": "^22.0.0",
+      "version": "22.19.21",
+      "versionFrom": "package-lock.json"
+    },
+    {
+      "field": "devDependencies",
+      "kind": "registry",
+      "manifest": "packages/memories/package.json",
+      "name": "c8",
+      "purl": "pkg:npm/c8",
+      "range": "^11.0.0",
+      "version": "11.0.0",
+      "versionFrom": "package-lock.json"
+    },
+    {
+      "field": "devDependencies",
+      "kind": "registry",
+      "manifest": "packages/memories/package.json",
+      "name": "typescript",
+      "purl": "pkg:npm/typescript",
+      "range": "^5.7.0",
+      "version": "5.9.3",
+      "versionFrom": "package-lock.json"
+    },
+    {
+      "field": "dependencies",
+      "kind": "registry",
+      "manifest": "packages/memories/site/package.json",
+      "name": "@astrojs/starlight",
+      "purl": "pkg:npm/%40astrojs/starlight",
+      "range": "^0.42.1",
+      "version": "0.42.1",
+      "versionFrom": "packages/memories/site/package-lock.json"
+    },
+    {
+      "field": "dependencies",
+      "kind": "registry",
+      "manifest": "packages/memories/site/package.json",
+      "name": "@mcptoolshop/site-theme",
+      "purl": "pkg:npm/%40mcptoolshop/site-theme",
+      "range": "^2.2.0",
+      "version": "2.2.0",
+      "versionFrom": "packages/memories/site/package-lock.json"
+    },
+    {
+      "field": "dependencies",
+      "kind": "registry",
+      "manifest": "packages/memories/site/package.json",
+      "name": "@tailwindcss/vite",
+      "purl": "pkg:npm/%40tailwindcss/vite",
+      "range": "^4.2.0",
+      "version": "4.3.3",
+      "versionFrom": "packages/memories/site/package-lock.json"
+    },
+    {
+      "field": "dependencies",
+      "kind": "registry",
+      "manifest": "packages/memories/site/package.json",
+      "name": "astro",
+      "purl": "pkg:npm/astro",
+      "range": "^7.3.3",
+      "version": "7.4.14",
+      "versionFrom": "packages/memories/site/package-lock.json"
+    },
+    {
+      "field": "dependencies",
+      "kind": "registry",
+      "manifest": "packages/memories/site/package.json",
+      "name": "tailwindcss",
+      "purl": "pkg:npm/tailwindcss",
+      "range": "^4.2.0",
+      "version": "4.3.3",
+      "versionFrom": "packages/memories/site/package-lock.json"
+    },
+    {
+      "field": "dependencies",
+      "kind": "workspace",
+      "kindFrom": "the lockfile links it from the tree",
+      "manifest": "packages/rules/package.json",
+      "name": "@mcptoolshop/ai-loadout",
+      "purl": "pkg:npm/%40mcptoolshop/ai-loadout",
+      "range": "^1.0.1",
+      "unknown": "package-lock.json links @mcptoolshop/ai-loadout from packages/kernel",
+      "version": null
+    },
+    {
+      "field": "devDependencies",
+      "kind": "registry",
+      "manifest": "packages/rules/package.json",
+      "name": "@types/node",
+      "purl": "pkg:npm/%40types/node",
+      "range": "^22.0.0",
+      "version": "22.19.21",
+      "versionFrom": "package-lock.json"
+    },
+    {
+      "field": "devDependencies",
+      "kind": "registry",
+      "manifest": "packages/rules/package.json",
+      "name": "c8",
+      "purl": "pkg:npm/c8",
+      "range": "^11.0.0",
+      "version": "11.0.0",
+      "versionFrom": "package-lock.json"
+    },
+    {
+      "field": "devDependencies",
+      "kind": "registry",
+      "manifest": "packages/rules/package.json",
+      "name": "typescript",
+      "purl": "pkg:npm/typescript",
+      "range": "^5.7.0",
+      "version": "5.9.3",
+      "versionFrom": "package-lock.json"
+    },
+    {
+      "field": "dependencies",
+      "kind": "registry",
+      "manifest": "packages/rules/site/package.json",
+      "name": "@astrojs/starlight",
+      "purl": "pkg:npm/%40astrojs/starlight",
+      "range": "^0.42.1",
+      "version": "0.42.1",
+      "versionFrom": "packages/rules/site/package-lock.json"
+    },
+    {
+      "field": "dependencies",
+      "kind": "registry",
+      "manifest": "packages/rules/site/package.json",
+      "name": "@mcptoolshop/site-theme",
+      "purl": "pkg:npm/%40mcptoolshop/site-theme",
+      "range": "^2.2.0",
+      "version": "2.2.0",
+      "versionFrom": "packages/rules/site/package-lock.json"
+    },
+    {
+      "field": "dependencies",
+      "kind": "registry",
+      "manifest": "packages/rules/site/package.json",
+      "name": "@tailwindcss/vite",
+      "purl": "pkg:npm/%40tailwindcss/vite",
+      "range": "^4.2.0",
+      "version": "4.3.3",
+      "versionFrom": "packages/rules/site/package-lock.json"
+    },
+    {
+      "field": "dependencies",
+      "kind": "registry",
+      "manifest": "packages/rules/site/package.json",
+      "name": "astro",
+      "purl": "pkg:npm/astro",
+      "range": "^7.3.3",
+      "version": "7.4.14",
+      "versionFrom": "packages/rules/site/package-lock.json"
+    },
+    {
+      "field": "dependencies",
+      "kind": "registry",
+      "manifest": "packages/rules/site/package.json",
+      "name": "tailwindcss",
+      "purl": "pkg:npm/tailwindcss",
+      "range": "^4.2.0",
+      "version": "4.3.3",
+      "versionFrom": "packages/rules/site/package-lock.json"
+    },
+    {
+      "field": "dependencies",
+      "kind": "registry",
+      "manifest": "site/package.json",
+      "name": "@astrojs/starlight",
+      "purl": "pkg:npm/%40astrojs/starlight",
+      "range": "^0.42.1",
+      "version": "0.42.1",
+      "versionFrom": "site/package-lock.json"
+    },
+    {
+      "field": "dependencies",
+      "kind": "registry",
+      "manifest": "site/package.json",
+      "name": "@mcptoolshop/site-theme",
+      "purl": "pkg:npm/%40mcptoolshop/site-theme",
+      "range": "^2.2.0",
+      "version": "2.2.0",
+      "versionFrom": "site/package-lock.json"
+    },
+    {
+      "field": "dependencies",
+      "kind": "registry",
+      "manifest": "site/package.json",
+      "name": "@tailwindcss/vite",
+      "purl": "pkg:npm/%40tailwindcss/vite",
+      "range": "^4.2.0",
+      "version": "4.3.3",
+      "versionFrom": "site/package-lock.json"
+    },
+    {
+      "field": "dependencies",
+      "kind": "registry",
+      "manifest": "site/package.json",
+      "name": "astro",
+      "purl": "pkg:npm/astro",
+      "range": "^7.3.3",
+      "version": "7.4.13",
+      "versionFrom": "site/package-lock.json"
+    },
+    {
+      "field": "dependencies",
+      "kind": "registry",
+      "manifest": "site/package.json",
+      "name": "tailwindcss",
+      "purl": "pkg:npm/tailwindcss",
+      "range": "^4.2.0",
+      "version": "4.3.3",
+      "versionFrom": "site/package-lock.json"
+    }
+  ],
+  "packageFacts": 1,
+  "packagesPublished": [
+    {
+      "doors": [
+        "Release"
+      ],
+      "how": "named by the publish",
+      "manifest": "packages/cli/package.json",
+      "name": "@mcptoolshop/loadout-os",
+      "purl": "pkg:npm/%40mcptoolshop/loadout-os",
+      "repository": "https://github.com/mcp-tool-shop-org/loadout-os",
+      "version": "1.2.1"
+    }
+  ],
   "submodules": [],
   "symlinks": [],
   "testFiles": 48,
