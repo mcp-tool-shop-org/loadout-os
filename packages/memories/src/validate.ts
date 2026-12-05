@@ -12,7 +12,7 @@ import { dirname, join, resolve } from "node:path";
 import { validateIndex as validateLoadoutIndex, parseFrontmatter } from "@mcptoolshop/ai-loadout";
 import type { ValidationIssue } from "@mcptoolshop/ai-loadout";
 import type { IdSource, MemoryAnalysis, MemoryIndex } from "./types.js";
-import { hasExplicitId, nameToId, resolveStoreIdSource } from "./index-gen.js";
+import { readExplicitId, nameToId, resolveStoreIdSource } from "./index-gen.js";
 import { resolveRefPath } from "./paths.js";
 
 /** ROADMAP Phase 2 (MEM-004): derived ids longer than this are flagged. */
@@ -242,7 +242,12 @@ export function validateMemory(
         const content = readFileSync(resolved, "utf-8");
         const { frontmatter } = parseFrontmatter(content);
         if (frontmatter && typeof frontmatter.id === "string" && frontmatter.id.length > 0) {
-          if (hasExplicitId(content) || effectiveIdSource === "name") {
+          // #17/#22: use the full explicit-id chain (top-level `id:` OR
+          // `metadata.id`) here so the effective id this validator reports
+          // stays in parity with `entryFromFrontmatter`, which also resolves
+          // via `readExplicitId`. `hasExplicitId` is now top-level-only and
+          // would wrongly drop a `metadata.id` in title mode.
+          if (readExplicitId(content) !== undefined || effectiveIdSource === "name") {
             effectiveId = frontmatter.id;
             source = "Frontmatter";
           } else {
