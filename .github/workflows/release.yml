@@ -3,10 +3,19 @@ name: Release
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag to release (e.g. v1.0.5) — must already be pushed'
+        required: true
 
 permissions:
   contents: write       # for GitHub Release creation
   id-token: write       # for npm provenance via Sigstore OIDC
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   release:
@@ -18,6 +27,7 @@ jobs:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd  # v5.0.1
         with:
           fetch-depth: 0
+          ref: ${{ github.event.inputs.tag || github.ref }}
 
       - name: Setup Node
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444  # v5.0.0
@@ -39,11 +49,18 @@ jobs:
           echo "$SANDBOX/node_modules/.bin" >> "$GITHUB_PATH"
           "$SANDBOX/node_modules/.bin/npm" --version
 
+      - name: Resolve tag
+        id: tag
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
       - name: Verify tag matches packages/cli/package.json version
         run: |
           PKG_VERSION=$(node -p "require('./packages/cli/package.json').version")
-          TAG_VERSION="${GITHUB_REF_NAME#v}"
-          echo "Tag: ${GITHUB_REF_NAME} -> ${TAG_VERSION}"
+          TAG_VERSION="${{ steps.tag.outputs.version }}"
+          echo "Tag: ${{ steps.tag.outputs.tag }} -> ${TAG_VERSION}"
           echo "Package (packages/cli): ${PKG_VERSION}"
           if [ "${PKG_VERSION}" != "${TAG_VERSION}" ]; then
             echo "::error::Tag ${TAG_VERSION} does not match packages/cli/package.json version ${PKG_VERSION}"
@@ -76,7 +93,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" \
-            --title "loadout-os ${GITHUB_REF_NAME}" \
+          gh release create "${{ steps.tag.outputs.tag }}" \
+            --title "loadout-os ${{ steps.tag.outputs.tag }}" \
             --generate-notes \
             --verify-tag
