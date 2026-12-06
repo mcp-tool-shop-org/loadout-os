@@ -171,11 +171,16 @@ export function readExplicitId(content: string): string | undefined {
 }
 
 /**
- * Check if the raw YAML frontmatter block explicitly declared a non-empty `id:`
- * (top-level `id:` or `metadata.id` fallback).
+ * Check if the raw YAML frontmatter block declared a non-empty UNINDENTED
+ * top-level `id:` (#17). A nested `metadata:\n  id: …` is deliberately NOT
+ * treated as a top-level id here: `parseFrontmatterPriorityAndId` only sets
+ * `topId` from a column-0 `id:` line, so `metadata.id` lands in `metaId`
+ * instead. Id *resolution* still honours the `metadata.id` fallback via
+ * `readExplicitId`; this predicate is narrower on purpose.
  */
 export function hasExplicitId(content: string): boolean {
-  return readExplicitId(content) !== undefined;
+  const { topId } = parseFrontmatterPriorityAndId(content);
+  return topId !== undefined;
 }
 
 function normalizeIdSource(val: unknown): IdSource | undefined {

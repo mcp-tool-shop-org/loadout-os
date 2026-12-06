@@ -1259,7 +1259,12 @@ describe("sub-index expansion, frontmatter summary authority, and keyword extrac
         "utf-8",
       );
 
-      assert.equal(hasExplicitId(metaIdOnly), true);
+      // #17: hasExplicitId is top-level-only, so a `metadata.id`-only file is
+      // NOT "explicit" here even though id *resolution* still honours it
+      // (readExplicitId returns the metadata id). A genuine top-level `id:`
+      // (conflictId) counts; an indented id under a non-metadata key does not.
+      assert.equal(hasExplicitId(metaIdOnly), false);
+      assert.equal(readExplicitId(metaIdOnly), "custom-meta-id");
       assert.equal(hasExplicitId(conflictId), true);
       assert.equal(hasExplicitId(nonMetaIndentedId), false);
 
@@ -1281,6 +1286,48 @@ describe("sub-index expansion, frontmatter summary authority, and keyword extrac
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
+  });
+
+  // #17: hasExplicitId must match ONLY an unindented top-level `id:`. A nested
+  // `metadata:\n  id: …` must NOT be treated as a top-level id, while a genuine
+  // top-level `id:` still is.
+  it("hasExplicitId matches a top-level id but not a nested metadata.id (#17)", () => {
+    const nestedMetaId = [
+      "---",
+      "name: Nested Meta Id Topic",
+      "description: id lives only under metadata",
+      "metadata:",
+      "  node_type: memory",
+      "  id: nested-meta-id",
+      "---",
+      "# Nested Meta Id",
+      "",
+    ].join("\n");
+
+    const topLevelId = [
+      "---",
+      "id: genuine-top-id",
+      "name: Top Level Id Topic",
+      "description: id declared at the top level",
+      "---",
+      "# Top Level Id",
+      "",
+    ].join("\n");
+
+    // The nested metadata.id is not a top-level id ...
+    assert.equal(hasExplicitId(nestedMetaId), false);
+    // ... but id resolution still honours it as a fallback (parity with the
+    // kernel's parseFrontmatter and entryFromFrontmatter).
+    assert.equal(readExplicitId(nestedMetaId), "nested-meta-id");
+
+    // A genuine unindented top-level id is matched.
+    assert.equal(hasExplicitId(topLevelId), true);
+    assert.equal(readExplicitId(topLevelId), "genuine-top-id");
+
+    // Parity sanity check against the kernel frontmatter reader: both files
+    // still resolve a frontmatter id (nested one via the metadata fallback).
+    assert.equal(parseFrontmatter(nestedMetaId).frontmatter?.id, "nested-meta-id");
+    assert.equal(parseFrontmatter(topLevelId).frontmatter?.id, "genuine-top-id");
   });
 
   it("reads loadout_inject, stale_after_min, max_lines, and max_bytes from metadata (#19)", () => {
