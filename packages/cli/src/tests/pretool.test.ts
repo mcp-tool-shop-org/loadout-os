@@ -183,8 +183,19 @@ describe("Part 1: hook pre-tool entry, profile map, pass-through, rule table, de
 
     it("throws ProfileConfigError only on missing explicit/invalid JSON/non-object top level, soft-drops invalid sub-entries with warnings, and keeps other rules enforcing", () => {
       delete process.env.AI_LOADOUT_PROFILES_PATH;
-      assert.ok(defaultProfilesPath().replace(/\\/g, "/").endsWith("/.ai-loadout/profiles.json"));
-      assert.deepEqual(loadProfileConfig().profiles, {});
+      const savedHome = process.env.HOME;
+      const savedUserProfile = process.env.USERPROFILE;
+      process.env.HOME = tempDir;
+      process.env.USERPROFILE = tempDir;
+      try {
+        assert.ok(defaultProfilesPath().replace(/\\/g, "/").endsWith("/.ai-loadout/profiles.json"));
+        assert.deepEqual(loadProfileConfig().profiles, {});
+      } finally {
+        if (savedHome === undefined) delete process.env.HOME;
+        else process.env.HOME = savedHome;
+        if (savedUserProfile === undefined) delete process.env.USERPROFILE;
+        else process.env.USERPROFILE = savedUserProfile;
+      }
 
       const fatalCases: Array<[string, string]> = [
         ["[]", "PROFILE_CONFIG_NOT_OBJECT"],

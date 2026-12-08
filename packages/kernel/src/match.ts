@@ -157,20 +157,21 @@ export function matchLoadout(
   index: LoadoutIndex,
   opts?: MatchOptions,
 ): MatchResult[] {
-  const minScore = opts?.minScore ?? DEFAULT_MIN_SCORE;
+  const rawMin = opts?.minScore;
+  const minScore =
+    typeof rawMin === "number" && Number.isFinite(rawMin)
+      ? rawMin
+      : DEFAULT_MIN_SCORE;
   const taskTokens = tokenize(task);
   const results: MatchResult[] = [];
 
   for (const entry of index.entries) {
+    if (entry.priority === "manual") continue;
     const { score, matchedKeywords, matchedPatterns, scoreComponents } =
       scoreEntry(entry, taskTokens);
 
     if (score >= minScore) {
-      const mode: LoadMode = entry.priority === "manual"
-        ? "manual"
-        : entry.priority === "core"
-          ? "eager"
-          : "lazy";
+      const mode: LoadMode = entry.priority === "core" ? "eager" : "lazy";
 
       const reason = entry.priority === "core"
         ? "core: always loaded"
@@ -198,7 +199,9 @@ export function matchLoadout(
   // Sort by score descending, then by token cost ascending (prefer cheaper)
   results.sort((a, b) => {
     if (b.score !== a.score) return b.score - a.score;
-    return a.entry.tokens_est - b.entry.tokens_est;
+    const aTokens = Number.isFinite(a.entry.tokens_est) ? a.entry.tokens_est : 0;
+    const bTokens = Number.isFinite(b.entry.tokens_est) ? b.entry.tokens_est : 0;
+    return aTokens - bTokens;
   });
 
   return results;

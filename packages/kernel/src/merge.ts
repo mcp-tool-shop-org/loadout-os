@@ -34,9 +34,14 @@ export function mergeIndexes(layers: LayeredIndex[]): MergedIndex {
       existing.push(name);
       idLayers.set(entry.id, existing);
 
-      // Later layer overrides earlier
+      // Later layer overrides earlier (defineProperty avoids __proto__ setter mutation)
       entryMap.set(entry.id, { entry, layer: name });
-      provenance[entry.id] = name;
+      Object.defineProperty(provenance, entry.id, {
+        value: name,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
     }
   }
 
@@ -53,13 +58,15 @@ export function mergeIndexes(layers: LayeredIndex[]): MergedIndex {
 
   const entries = [...entryMap.values()].map((v) => v.entry);
 
-  // Recalculate budget from merged entries
+  // Recalculate budget from merged entries (ignore non-finite/negative token estimates)
+  const safeTokens = (n: number): number =>
+    typeof n === "number" && Number.isFinite(n) && n >= 0 ? n : 0;
   const coreTokens = entries
     .filter((e) => e.priority === "core")
-    .reduce((sum, e) => sum + e.tokens_est, 0);
+    .reduce((sum, e) => sum + safeTokens(e.tokens_est), 0);
   const onDemandTokens = entries
     .filter((e) => e.priority !== "core")
-    .reduce((sum, e) => sum + e.tokens_est, 0);
+    .reduce((sum, e) => sum + safeTokens(e.tokens_est), 0);
   const domainEntries = entries.filter((e) => e.priority === "domain");
   const avgTaskLoad = domainEntries.length > 0
     ? Math.round(onDemandTokens / domainEntries.length)
