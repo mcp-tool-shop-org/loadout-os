@@ -14,16 +14,17 @@
 If you discover a security issue, please report it responsibly:
 
 1. **Do not** open a public issue.
-2. Email: **64996768+mcp-tool-shop@users.noreply.github.com**
+2. Report privately via [GitHub Security Advisories](https://github.com/mcp-tool-shop-org/loadout-os/security/advisories/new) or by email at **64996768+mcp-tool-shop@users.noreply.github.com**.
 3. Include: a description of the vulnerability, steps to reproduce, the version affected, and an impact assessment.
 
 ### Response timeline
 
 | Action | Target |
 |--------|--------|
-| Acknowledge report | 48 hours |
+| Acknowledge & triage report | 48 hours |
 | Assess severity | 7 days |
 | Release fix | 30 days |
+| Coordinated public disclosure | Within 90 days (or upon fix release) |
 
 ## Attack Surface
 

@@ -15,6 +15,7 @@ import type {
 import { DEFAULT_TRIGGERS } from "./types.js";
 
 const VALID_PRIORITIES = new Set<string>(["core", "domain", "manual"]);
+const UNSAFE_OBJECT_KEYS = new Set<string>(["__proto__", "constructor", "prototype"]);
 const VALID_VERIFICATION_STATUSES = new Set<VerificationStatus>([
   "unverified",
   "tool_verified",
@@ -111,7 +112,7 @@ export function parseFrontmatter(
   const fmLines = lines.slice(1, closeIndex);
   const body = lines.slice(closeIndex + 1).join("\n");
 
-  const data: Record<string, unknown> = {};
+  const data: Record<string, unknown> = Object.create(null);
   let currentKey = "";
   let currentArray: string[] | null = null;
   let currentObject: Record<string, string | number | boolean> | null = null;
@@ -178,7 +179,7 @@ export function parseFrontmatter(
         if (nextTrimmed.startsWith("- ")) {
           currentArray = [];
         } else if (fmLines[i + 1].startsWith("  ")) {
-          currentObject = {};
+          currentObject = Object.create(null) as Record<string, string | number | boolean>;
         }
       }
       continue;
@@ -208,7 +209,11 @@ export function parseFrontmatter(
 
   const metadata: Record<string, string | number | boolean> = {};
   if (data.metadata && typeof data.metadata === "object" && !Array.isArray(data.metadata)) {
-    Object.assign(metadata, data.metadata as Record<string, string | number | boolean>);
+    for (const [k, v] of Object.entries(data.metadata as Record<string, string | number | boolean>)) {
+      if (!UNSAFE_OBJECT_KEYS.has(k)) {
+        metadata[k] = v;
+      }
+    }
   }
   for (const TopMetaKey of [
     "loadout_role",

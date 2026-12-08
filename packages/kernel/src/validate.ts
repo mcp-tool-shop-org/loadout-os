@@ -136,7 +136,7 @@ export function validateIndex(index: LoadoutIndex): ValidationIssue[] {
     }
 
     // Token estimate sanity
-    if (typeof entry.tokens_est !== "number" || entry.tokens_est < 0) {
+    if (typeof entry.tokens_est !== "number" || !Number.isFinite(entry.tokens_est) || entry.tokens_est < 0) {
       issues.push({
         severity: "warning",
         code: "BAD_TOKEN_EST",
@@ -148,18 +148,26 @@ export function validateIndex(index: LoadoutIndex): ValidationIssue[] {
 
   // Budget validation
   if (index.budget) {
-    if (index.budget.always_loaded_est < 0) {
+    if (
+      typeof index.budget.always_loaded_est !== "number" ||
+      !Number.isFinite(index.budget.always_loaded_est) ||
+      index.budget.always_loaded_est < 0
+    ) {
       issues.push({
         severity: "warning",
         code: "NEGATIVE_BUDGET",
-        message: "always_loaded_est is negative",
+        message: "always_loaded_est is negative or non-finite",
       });
     }
-    if (index.budget.on_demand_total_est < 0) {
+    if (
+      typeof index.budget.on_demand_total_est !== "number" ||
+      !Number.isFinite(index.budget.on_demand_total_est) ||
+      index.budget.on_demand_total_est < 0
+    ) {
       issues.push({
         severity: "warning",
         code: "NEGATIVE_BUDGET",
-        message: "on_demand_total_est is negative",
+        message: "on_demand_total_est is negative or non-finite",
       });
     }
   }
