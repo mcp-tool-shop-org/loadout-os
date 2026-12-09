@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.2] - 2026-12-08
+
+- chore(security): OpenSSF Scorecard workflow, supply-chain hardening, and property-based fuzzing with `fast-check` (#46, #47, #49)
+- fix(security): clear HIGH/CRITICAL lockfile advisories (#42)
+- fix(memories): match `hasExplicitId` only on top-level `id:`, not nested `metadata.id` (#17) (#45)
+- fix(ci): pin Atlas 1.28.0, pass `workflow_dispatch` tag via env vars, split Pages build/deploy jobs, and add `verify` to `publish-npm` / `publish-release` `needs` in `release.yml` (#43, #44, #48)
+
 ## [1.2.1] - 2026-12-01
 
 - fix(cli): close memory-shell-write FN-1..8 enforce-mode gate (#28) (#36)
