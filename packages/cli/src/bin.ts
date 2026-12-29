@@ -1,166 +1,146 @@
 #!/usr/bin/env node
 
 /**
- * Lightweight lazy-loading CLI entrypoint for the bundled `loadout-os` binary (c2947425).
+ * Lightweight lazy-loading CLI entrypoint for the bundled `loadout-os` binary
+ * (c2947425, 2a8ea15e, 73e0a285, cd576105, b741ab02).
  *
- * Uses dynamic `import()` for every command namespace so hook hot paths
- * (`hook pre-tool`, `hook post-write`, `hook session-start --user-prompt-submit`)
- * load ONLY their required split chunk and avoid parsing `commands`, `doctor`,
- * `report`, `refresh`, `@mcptoolshop/claude-memories`, or `@mcptoolshop/claude-rules`.
+ * Delegates all command parsing, flag validation, and help text to `router.ts`,
+ * then dynamically imports ONLY the required chunk per command namespace so
+ * hook hot paths (`hook pre-tool`, `hook post-write`, `hook session-start --user-prompt-submit`)
+ * stay fast without loading unrelated command modules or rule engines.
  */
 
-import { readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { homedir } from "node:os";
+import { resolve } from "node:path";
 
+import { RED, RESET, log } from "./console.js";
+import { READ_ONLY_TOOLS } from "./pretool-constants.js";
 import {
-  BOLD,
-  DIM,
-  RESET,
-  RED,
-  log,
-  hasFlag,
-  flagValue,
-  CliError,
-} from "./console.js";
+  resolveCliAction,
+  parseSessionStartStdin,
+  readStdinFast,
+  writeUtf8,
+  isCanonicalEntrypoint,
+  handleEntrypointError,
+  assertNeverAction,
+  type CliAction,
+  type DoctorAction,
+  type HookPreToolAction,
+} from "./router.js";
 
-function readStdinFast(): string {
+/**
+ * Zero-heavy-import check for read-only `PreToolUse` pass-through before loading
+ * `pretool.js` / `pretool-rules.js` (cd576105). Returns `true` iff the call
+ * passed through cleanly and needs no further evaluation.
+ */
+async function tryPreToolReadOnlyFastPath(
+  stdinRaw: string,
+  action: HookPreToolAction,
+): Promise<boolean> {
+  const rawMode = (action.mode ?? "enforce").trim().toLowerCase();
+  if (rawMode !== "enforce" && rawMode !== "log-only") {
+    // Let runPreTool log `error_open` for invalid modes.
+    return false;
+  }
+  if (!stdinRaw || !stdinRaw.trim()) {
+    return false;
+  }
+
+  let parsed: unknown;
   try {
-    if (process.stdin.isTTY || process.env.NODE_TEST_CONTEXT === "child-v8") return "";
-    return readFileSync(0, "utf-8");
+    parsed = JSON.parse(stdinRaw);
   } catch {
-    return "";
+    return false;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return false;
+  }
+
+  const rec = parsed as Record<string, unknown>;
+  if (typeof rec.tool_name !== "string" || !rec.tool_name.trim()) {
+    return false;
+  }
+  const toolInput =
+    rec.tool_input === undefined || rec.tool_input === null ? {} : rec.tool_input;
+  if (typeof toolInput !== "object" || Array.isArray(toolInput)) {
+    return false;
+  }
+
+  const toolName = rec.tool_name.trim();
+  // 1. Read-only non-Bash tools: zero dynamic imports, zero disk I/O
+  if (READ_ONLY_TOOLS.has(toolName)) {
+    return true;
+  }
+
+  // 2. Read-only Bash commands: load ONLY the lightweight `pretool-fast` chunk
+  if (toolName === "Bash") {
+    const rawCmd =
+      typeof (toolInput as Record<string, unknown>).command === "string"
+        ? ((toolInput as Record<string, unknown>).command as string)
+        : "";
+    try {
+      const { parseBashCommand, isBashCommandReadOnly } = await import("./pretool-fast.js");
+      if (isBashCommandReadOnly(parseBashCommand(rawCmd))) {
+        return true;
+      }
+    } catch {
+      // Parser failure must fall through to runPreTool so error_open is logged
+      return false;
+    }
+  }
+
+  return false;
+}
+
+function applyDoctorOverrides(
+  paths: import("./doctor.js").DoctorPaths,
+  action: DoctorAction,
+): void {
+  if (action.store) paths.store = resolve(action.store);
+  if (action.index) paths.index = resolve(action.index);
+  if (action.settings) paths.settings = resolve(action.settings);
+  if (action.usage) paths.usage = resolve(action.usage);
+  if (action.skills) paths.skillsDir = resolve(action.skills);
+  if (action.projectIndex) paths.extraIndexes = [resolve(action.projectIndex)];
+  if (action.profiles !== undefined) {
+    paths.profilesPath = action.profiles.trim() ? resolve(action.profiles) : undefined;
+  }
+  if (action.memoryWarnBytes !== undefined) {
+    paths.memoryWarnBytes = action.memoryWarnBytes;
+  }
+  if (action.subindexWarnEntries !== undefined) {
+    paths.subindexWarnEntries = action.subindexWarnEntries;
   }
 }
 
-function writeUtf8(text: string): void {
-  if (!text) return;
-  process.stdout.write(Buffer.from(text, "utf-8"));
-}
+export async function dispatchAsync(args: string[]): Promise<void> {
+  const action: CliAction = resolveCliAction(args);
 
-function wantsHelpFlag(args: string[]): boolean {
-  return args.includes("--help") || args.includes("-h");
-}
+  switch (action.kind) {
+    case "print":
+      log(action.text);
+      return;
 
-function getVersionFast(): string {
-  try {
-    const here = dirname(fileURLToPath(import.meta.url));
-    const pkg = JSON.parse(readFileSync(join(here, "..", "package.json"), "utf-8"));
-    return pkg.version ?? "unknown";
-  } catch {
-    return "unknown";
-  }
-}
+    case "help": {
+      const { interceptHelp } = await import("./help.js");
+      if (interceptHelp(action.key, action.args)) return;
+      // Fallback when a flag-less help key wasn't registered (preserve unknown-cmd parity)
+      return;
+    }
 
-function topLevelHelpFast(): string {
-  return `
-${BOLD}loadout-os${RESET} v${getVersionFast()} — unified Knowledge OS CLI
-
-${BOLD}Namespaces (wrapped library surfaces):${RESET}
-  loadout-os memories <index|validate|stats|health|sync-summaries|place|move|split> <MEMORY.md>
-  loadout-os rules    <analyze|validate|stats|split> [CLAUDE.md]
-
-${BOLD}Flat verbs (knowledge router / kernel):${RESET}
-  loadout-os resolve                 Resolve layered loadouts (global → org → project → session)
-  loadout-os explain <entry-id>      Explain how an entry resolved across layers
-  loadout-os usage <jsonl>           Usage summary from the event log
-  loadout-os dead <index> <jsonl>    Entries never loaded
-  loadout-os overlaps <index>        Keyword routing ambiguities
-  loadout-os budget <index> [jsonl]  Token budget breakdown
-  loadout-os validate <index>        Validate index STRUCTURE (kernel)
-
-${BOLD}Rituals:${RESET}
-  loadout-os doctor [--json]                       Read-only health screen
-  loadout-os report [--index <p>] [--jsonl <p>]    Observability over usage.jsonl
-  loadout-os hook test [--prompt "<text>"]         Drive the runtime hook on a sample prompt
-  loadout-os hook session-start [--project <r>]    SessionStart board injection & stale warning
-  loadout-os hook pre-compact [--project <r>]      PreCompact board staleness check
-  loadout-os hook post-write [--project <r>]       PostToolUse Write/Edit validator & project refresh
-  loadout-os hook pre-tool [--mode enforce|log-only] PreToolUse Layer A/B guard & decision logger
-  loadout-os refresh [--store <d>] [--dest <p>] [--project <r>] [--dry-run]   Index Freshness Ritual
-
-${BOLD}Options:${RESET}
-  --json       Machine-readable output (doctor/report/most verbs)
-  --help       Show this help (or per-namespace: 'loadout-os memories --help')
-  --version    Show version
-
-${BOLD}Examples:${RESET}
-  loadout-os memories validate ~/.claude/projects/my-project/memory/MEMORY.md
-  loadout-os rules analyze .claude/CLAUDE.md
-  loadout-os validate ~/.ai-loadout/index.json
-  loadout-os doctor
-  loadout-os report --json
-  loadout-os hook test --prompt "scaffold a new game"
-`;
-}
-
-function memoriesHelpFast(): string {
-  return `
-${BOLD}loadout-os memories${RESET} — wraps @mcptoolshop/claude-memories
-
-  loadout-os memories index <MEMORY.md> [--id-source title|name] [--lazy] [--json]
-  loadout-os memories validate <MEMORY.md> [--id-source title|name] [--max-lines <n>] [--max-bytes <n>] [--json]
-  loadout-os memories stats <MEMORY.md> [--id-source title|name] [--json]
-  loadout-os memories health [path] [--json]
-  loadout-os memories sync-summaries <MEMORY.md> [--fix] [--json]
-  loadout-os memories place <topic.md> <index> [--store <dir>] [--into <index>] [--json]
-  loadout-os memories move <topic.md> <index> [--store <dir>] [--into <index>] [--json]
-  loadout-os memories split [<MEMORY.md>] --by <rules.json> [--store <dir>] [--dry-run] [--json]
-`;
-}
-
-function rulesHelpFast(): string {
-  return `
-${BOLD}loadout-os rules${RESET} — wraps @mcptoolshop/claude-rules
-
-  loadout-os rules analyze <CLAUDE.md> [--rules-dir <dir>] [--json]
-  loadout-os rules validate [--rules-dir <dir>] [--lazy] [--repo-root <dir>] [--json]
-  loadout-os rules stats <CLAUDE.md> [--rules-dir <dir>] [--json]
-  loadout-os rules split [CLAUDE.md] [--yes] [--dry-run]   (interactive — passes through to claude-rules)
-`;
-}
-
-async function maybeInterceptHelp(key: string, args: string[]): Promise<boolean> {
-  if (!wantsHelpFlag(args)) return false;
-  const { interceptHelp } = await import("./help.js");
-  return interceptHelp(key, args);
-}
-
-async function dispatchHookAsync(args: string[]): Promise<void> {
-  const sub = args[0];
-  const rest = args.slice(1);
-  if (sub && (await maybeInterceptHelp(`hook ${sub}`, rest))) return;
-  if (await maybeInterceptHelp("hook test", args)) return;
-
-  switch (sub) {
-    case "pre-tool": {
-      const { runPreTool } = await import("./pretool.js");
+    case "hook-pre-tool": {
       const stdinRaw = readStdinFast();
-      const mode = flagValue(rest, "mode");
-      const profilesPath = flagValue(rest, "profiles");
-      const logPath = flagValue(rest, "log");
-      const timeoutRaw = flagValue(rest, "timeout-ms");
-      const nowRaw = flagValue(rest, "now");
-      const timeoutMs = timeoutRaw !== undefined ? Number(timeoutRaw) : undefined;
-      let nowMs: number | undefined;
-      if (nowRaw !== undefined) {
-        const parsedNum = Number(nowRaw);
-        const parsedDate = Date.parse(nowRaw);
-        nowMs = Number.isFinite(parsedNum)
-          ? parsedNum
-          : Number.isFinite(parsedDate)
-            ? parsedDate
-            : undefined;
+      if (await tryPreToolReadOnlyFastPath(stdinRaw, action)) {
+        return;
       }
 
+      const { runPreTool } = await import("./pretool.js");
       const res = runPreTool({
         stdinJson: stdinRaw,
-        mode,
-        profilesPath,
-        logPath,
-        timeoutMs: Number.isFinite(timeoutMs) ? timeoutMs : undefined,
-        nowMs,
+        mode: action.mode,
+        profilesPath: action.profilesPath,
+        logPath: action.logPath,
+        timeoutMs: action.timeoutMs,
+        nowMs: action.nowMs,
       });
 
       if (res.stdout) writeUtf8(res.stdout);
@@ -169,36 +149,34 @@ async function dispatchHookAsync(args: string[]): Promise<void> {
       return;
     }
 
-    case "post-write": {
+    case "hook-post-write": {
       const stdinRaw = readStdinFast();
-      const project = flagValue(rest, "project");
-      const store = flagValue(rest, "store");
-      const filePath = flagValue(rest, "file");
-      const snapshotRepo = flagValue(rest, "snapshot-repo");
-      const mirrorRepo = flagValue(rest, "mirror-repo");
-      const timeoutRaw = flagValue(rest, "timeout-ms");
-      const gitTimeoutMs = timeoutRaw !== undefined ? Number(timeoutRaw) : undefined;
-
       const postOpts = {
-        project,
-        store,
-        filePath,
+        project: action.project,
+        store: action.store,
+        filePath: action.filePath,
         stdinJson: stdinRaw,
-        fixSummaries: hasFlag(rest, "fix"),
-        snapshotRepo,
-        mirrorRepo,
-        gitTimeoutMs: Number.isFinite(gitTimeoutMs) ? gitTimeoutMs : undefined,
+        fixSummaries: action.fixSummaries,
+        snapshotRepo: action.snapshotRepo,
+        mirrorRepo: action.mirrorRepo,
+        gitTimeoutMs: action.gitTimeoutMs,
       };
 
-      // Fast outside-store early exit: never load `hook.ts` / `refresh.ts` / `claude-memories`
+      // Fast outside-store early exit & corrupt-index fail-closed (never loads refresh.ts)
       const { resolvePostWriteContext } = await import("./hook-fast.js");
       const ctx = resolvePostWriteContext(postOpts);
+      if (ctx.indexError) {
+        process.stderr.write(Buffer.from(`[loadout-os post-write] ${ctx.indexError}\n`, "utf-8"));
+        process.exitCode = 2;
+        return;
+      }
       if (!ctx.matchedStore || !ctx.storeDir) {
         return;
       }
 
+      // Pass pre-resolved context so resolvePostWriteContext runs only ONCE (2a8ea15e)
       const { runPostWrite } = await import("./hook.js");
-      const res = runPostWrite(postOpts);
+      const res = runPostWrite(postOpts, ctx);
       if (res.exitCode !== 0) {
         if (res.stderr) process.stderr.write(Buffer.from(res.stderr, "utf-8"));
         process.exitCode = 2;
@@ -206,56 +184,26 @@ async function dispatchHookAsync(args: string[]): Promise<void> {
       return;
     }
 
-    case "session-start":
-    case "pre-compact": {
+    case "hook-session-start": {
       const stdinRaw = readStdinFast();
-      let payloadCwd: string | undefined;
-      let isPromptSubmitPayload = false;
-      if (stdinRaw.trim()) {
-        try {
-          const parsed = JSON.parse(stdinRaw) as Record<string, unknown>;
-          if (typeof parsed.cwd === "string" && parsed.cwd) {
-            payloadCwd = parsed.cwd;
-          }
-          if (parsed.hook_event_name === "UserPromptSubmit") {
-            isPromptSubmitPayload = true;
-          }
-        } catch {
-          // ignore non-JSON stdin
-        }
-      }
-      const project = flagValue(rest, "project");
-      const store = flagValue(rest, "store");
-      const maxLinesRaw = flagValue(rest, "max-lines");
-      const maxBytesRaw = flagValue(rest, "max-bytes");
-      const staleMinRaw = flagValue(rest, "stale-after-min");
-      const maxLines = maxLinesRaw !== undefined ? Number(maxLinesRaw) : undefined;
-      const maxBytes = maxBytesRaw !== undefined ? Number(maxBytesRaw) : undefined;
-      const staleAfterMin = staleMinRaw !== undefined ? Number(staleMinRaw) : undefined;
-      const userPromptSubmit = hasFlag(rest, "user-prompt-submit") || isPromptSubmitPayload;
-
+      const { payloadCwd, isPromptSubmitPayload } = parseSessionStartStdin(stdinRaw);
+      const userPromptSubmit = action.userPromptSubmitFlag || isPromptSubmitPayload;
       const ssOpts = {
-        project,
-        store,
+        project: action.project,
+        store: action.store,
         cwd: payloadCwd,
         userPromptSubmit,
-        preCompact: sub === "pre-compact",
-        maxLines: Number.isFinite(maxLines) ? maxLines : undefined,
-        maxBytes: Number.isFinite(maxBytes) ? maxBytes : undefined,
-        staleAfterMin: Number.isFinite(staleAfterMin) ? staleAfterMin : undefined,
+        preCompact: action.preCompact,
+        maxLines: action.maxLines,
+        maxBytes: action.maxBytes,
+        staleAfterMin: action.staleAfterMin,
       };
 
-      // Slim UserPromptSubmit hot path: load only `hook-fast.ts` (zero `refresh.ts` import)
-      let res;
-      if (userPromptSubmit) {
-        const { runUserPromptSubmitFast } = await import("./hook-fast.js");
-        res = runUserPromptSubmitFast(ssOpts);
-      } else {
-        const { runSessionStart } = await import("./hook.js");
-        res = runSessionStart(ssOpts);
-      }
+      const res = userPromptSubmit
+        ? (await import("./hook-fast.js")).runUserPromptSubmitFast(ssOpts)
+        : (await import("./hook.js")).runSessionStart(ssOpts);
 
-      if (hasFlag(rest, "json")) {
+      if (action.json) {
         log(JSON.stringify(res, null, 2));
       } else if (res.output) {
         writeUtf8(res.output);
@@ -263,170 +211,69 @@ async function dispatchHookAsync(args: string[]): Promise<void> {
       return;
     }
 
-    case "test": {
+    case "hook-test": {
       const { runHookTest, printHookTest, defaultHookPath } = await import("./hook.js");
-      const prompt = flagValue(rest, "prompt") ?? "";
-      const repoRoot = flagValue(rest, "repo-root") ?? process.cwd();
       const result = runHookTest({
-        prompt,
-        hookPath: defaultHookPath(resolve(repoRoot)),
+        prompt: action.prompt,
+        hookPath: defaultHookPath(resolve(action.repoRoot)),
       });
-      if (hasFlag(rest, "json")) {
+      if (action.json) {
         log(JSON.stringify(result, null, 2));
       } else {
-        printHookTest(prompt || "(default sample prompt)", result);
+        printHookTest(action.prompt || "(default sample prompt)", result);
       }
       if (!result.ran) process.exitCode = 1;
       return;
     }
 
-    default:
-      throw new CliError(
-        "UNKNOWN_COMMAND",
-        `Unknown hook subcommand: ${sub ?? "(none)"}`,
-        "Expected one of: test, session-start, pre-compact, post-write, pre-tool.",
-      );
-  }
-}
-
-export async function dispatchAsync(args: string[]): Promise<void> {
-  if (hasFlag(args, "version") && args[0] !== "memories" && args[0] !== "rules") {
-    log(getVersionFast());
-    return;
-  }
-
-  const firstIsCmd = args.length > 0 && !args[0].startsWith("-");
-  if (args.length === 0 || (hasFlag(args, "help") && !firstIsCmd)) {
-    log(topLevelHelpFast());
-    return;
-  }
-
-  const cmd = args[0];
-  const rest = args.slice(1);
-
-  if (
-    cmd !== "memories" &&
-    cmd !== "rules" &&
-    cmd !== "hook" &&
-    (await maybeInterceptHelp(cmd, rest))
-  ) {
-    return;
-  }
-
-  switch (cmd) {
-    case "hook":
-      return dispatchHookAsync(rest);
-
     case "memories": {
-      const firstIsSub = rest.length > 0 && !rest[0].startsWith("-");
-      if (rest.length === 0 || (hasFlag(rest, "help") && !firstIsSub)) {
-        log(memoriesHelpFast());
-        return;
-      }
-      const sub = rest[0];
-      const subRest = rest.slice(1);
-      if (await maybeInterceptHelp(`memories ${sub}`, subRest)) return;
       const cmds = await import("./commands.js");
+      const sub = action.sub;
       switch (sub) {
         case "index":
-          return cmds.memoriesIndex(subRest);
+          return cmds.memoriesIndex(action.args);
         case "validate":
-          return cmds.memoriesValidate(subRest);
+          return cmds.memoriesValidate(action.args);
         case "stats":
-          return cmds.memoriesStats(subRest);
+          return cmds.memoriesStats(action.args);
         case "health":
-          return cmds.memoriesHealth(subRest);
+          return cmds.memoriesHealth(action.args);
         case "sync-summaries":
-          return cmds.memoriesSyncSummaries(subRest);
+          return cmds.memoriesSyncSummaries(action.args);
         case "place":
-          return cmds.memoriesPlace(subRest);
+          return cmds.memoriesPlace(action.args);
         case "move":
-          return cmds.memoriesMove(subRest);
+          return cmds.memoriesMove(action.args);
         case "split":
-          return cmds.memoriesSplit(subRest);
+          return cmds.memoriesSplit(action.args);
         default:
-          throw new CliError(
-            "UNKNOWN_COMMAND",
-            `Unknown memories subcommand: ${sub}`,
-            "Expected one of: index, validate, stats, health, sync-summaries, place, move, split. Run 'loadout-os memories --help'.",
-          );
+          return assertNeverAction(sub);
       }
     }
 
     case "rules": {
-      const firstIsSub = rest.length > 0 && !rest[0].startsWith("-");
-      if (rest.length === 0 || (hasFlag(rest, "help") && !firstIsSub)) {
-        log(rulesHelpFast());
-        return;
-      }
-      const sub = rest[0];
-      const subRest = rest.slice(1);
-      if (await maybeInterceptHelp(`rules ${sub}`, subRest)) return;
       const cmds = await import("./commands.js");
+      const sub = action.sub;
       switch (sub) {
         case "analyze":
-          return cmds.rulesAnalyze(subRest);
+          return cmds.rulesAnalyze(action.args);
         case "validate":
-          return cmds.rulesValidate(subRest);
+          return cmds.rulesValidate(action.args);
         case "stats":
-          return cmds.rulesStats(subRest);
+          return cmds.rulesStats(action.args);
         case "split":
-          return cmds.rulesSplit(subRest);
+          return cmds.rulesSplit(action.args);
         default:
-          throw new CliError(
-            "UNKNOWN_COMMAND",
-            `Unknown rules subcommand: ${sub}`,
-            "Expected one of: analyze, validate, stats, split. Run 'loadout-os rules --help'.",
-          );
+          return assertNeverAction(sub);
       }
     }
 
     case "doctor": {
       const { runDoctor, printDoctor, defaultDoctorPaths } = await import("./doctor.js");
-      const repoRoot = flagValue(rest, "repo-root") ?? process.cwd();
-      const paths = defaultDoctorPaths(resolve(repoRoot));
-      const store = flagValue(rest, "store");
-      const index = flagValue(rest, "index");
-      const settings = flagValue(rest, "settings");
-      const usage = flagValue(rest, "usage");
-      const skills = flagValue(rest, "skills");
-      const projectIndex = flagValue(rest, "project-index");
-      const profiles = flagValue(rest, "profiles");
-      const memoryWarnBytesRaw = flagValue(rest, "memory-warn-bytes");
-      const subindexWarnEntriesRaw = flagValue(rest, "subindex-warn-entries");
-      if (store) paths.store = resolve(store);
-      if (index) paths.index = resolve(index);
-      if (settings) paths.settings = resolve(settings);
-      if (usage) paths.usage = resolve(usage);
-      if (skills) paths.skillsDir = resolve(skills);
-      if (projectIndex) paths.extraIndexes = [resolve(projectIndex)];
-      if (profiles !== undefined) {
-        paths.profilesPath = profiles.trim() ? resolve(profiles) : undefined;
-      }
-      if (memoryWarnBytesRaw !== undefined) {
-        const n = Number(memoryWarnBytesRaw);
-        if (!Number.isFinite(n) || n <= 0) {
-          throw new CliError(
-            "INVALID_FLAG_VALUE",
-            `Invalid --memory-warn-bytes "${memoryWarnBytesRaw}": expected a positive number`,
-            "Pass a positive byte threshold, e.g. --memory-warn-bytes 14640",
-          );
-        }
-        paths.memoryWarnBytes = n;
-      }
-      if (subindexWarnEntriesRaw !== undefined) {
-        const n = Number(subindexWarnEntriesRaw);
-        if (!Number.isFinite(n) || n <= 0) {
-          throw new CliError(
-            "INVALID_FLAG_VALUE",
-            `Invalid --subindex-warn-entries "${subindexWarnEntriesRaw}": expected a positive number`,
-            "Pass a positive entry threshold, e.g. --subindex-warn-entries 60",
-          );
-        }
-        paths.subindexWarnEntries = n;
-      }
+      const paths = defaultDoctorPaths(resolve(action.repoRoot));
+      applyDoctorOverrides(paths, action);
       const result = runDoctor(paths);
-      if (hasFlag(rest, "json")) log(JSON.stringify(result, null, 2));
+      if (action.json) log(JSON.stringify(result, null, 2));
       else printDoctor(result, paths);
       if (!result.ok) process.exitCode = 1;
       return;
@@ -434,11 +281,8 @@ export async function dispatchAsync(args: string[]): Promise<void> {
 
     case "report": {
       const { buildReport, printReport } = await import("./report.js");
-      const home = homedir();
-      const indexPath = resolve(flagValue(rest, "index") ?? join(home, ".ai-loadout", "index.json"));
-      const usagePath = resolve(flagValue(rest, "jsonl") ?? join(home, ".ai-loadout", "usage.jsonl"));
-      const result = buildReport(indexPath, usagePath);
-      if (hasFlag(rest, "json")) {
+      const result = buildReport(action.indexPath, action.usagePath);
+      if (action.json) {
         log(JSON.stringify(result, null, 2));
       } else if (!result.ok && result.error) {
         log();
@@ -453,62 +297,37 @@ export async function dispatchAsync(args: string[]): Promise<void> {
 
     case "refresh": {
       const { dispatchRefresh } = await import("./refresh.js");
-      return dispatchRefresh(rest);
+      return dispatchRefresh(action.args);
     }
 
-    case "resolve":
-    case "explain":
-    case "usage":
-    case "dead":
-    case "overlaps":
-    case "budget":
-    case "validate": {
+    case "kernel": {
       const cmds = await import("./commands.js");
-      switch (cmd) {
+      const verb = action.verb;
+      switch (verb) {
         case "resolve":
-          return cmds.kernelResolve(rest);
+          return cmds.kernelResolve(action.args);
         case "explain":
-          return cmds.kernelExplain(rest);
+          return cmds.kernelExplain(action.args);
         case "usage":
-          return cmds.kernelUsage(rest);
+          return cmds.kernelUsage(action.args);
         case "dead":
-          return cmds.kernelDead(rest);
+          return cmds.kernelDead(action.args);
         case "overlaps":
-          return cmds.kernelOverlaps(rest);
+          return cmds.kernelOverlaps(action.args);
         case "budget":
-          return cmds.kernelBudget(rest);
+          return cmds.kernelBudget(action.args);
         case "validate":
-          return cmds.kernelValidate(rest);
+          return cmds.kernelValidate(action.args);
+        default:
+          return assertNeverAction(verb);
       }
-      return;
     }
 
     default:
-      throw new CliError(
-        "UNKNOWN_COMMAND",
-        `Unknown command: ${cmd}`,
-        "Run 'loadout-os --help' for the command tree.",
-      );
+      return assertNeverAction(action);
   }
 }
 
-function isEntrypoint(): boolean {
-  try {
-    return process.argv[1] === fileURLToPath(import.meta.url);
-  } catch {
-    return false;
-  }
-}
-
-if (isEntrypoint()) {
-  dispatchAsync(process.argv.slice(2)).catch((err) => {
-    if (err instanceof CliError) {
-      console.error(`${RED}✗ [${err.code}]${RESET} ${err.message}`);
-      if (err.hint) console.error(`  ${DIM}${err.hint}${RESET}`);
-      process.exit(err.exitCode);
-    }
-    const message = err instanceof Error ? err.message : String(err);
-    console.error(`${RED}✗ [RUNTIME_FATAL]${RESET} ${message}`);
-    process.exit(1);
-  });
+if (isCanonicalEntrypoint(import.meta.url)) {
+  dispatchAsync(process.argv.slice(2)).catch(handleEntrypointError);
 }

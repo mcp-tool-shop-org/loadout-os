@@ -13,11 +13,18 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync, statSync } from "node:fs";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  hasFlag as kernelHasFlag,
+  getFlagValue,
+  diagnoseFlagValue,
+  parsePositionalArgs,
+} from "@mcptoolshop/ai-loadout";
 import { analyzeMemoryMd } from "./analyze.js";
 import { generateIndex } from "./index-gen.js";
 import { validateMemory, validateMemoryIndex } from "./validate.js";
 import { generateStats, formatStats } from "./stats.js";
 import { loadSplitRulesFile, splitMemoryStore, SplitError } from "./split.js";
+import { parseIdSourceValue } from "./index.js";
 import type { IdSource, ValidationIssue } from "./types.js";
 
 /**
@@ -62,60 +69,38 @@ function fail(code: string, message: string, hint?: string): never {
 
 // ── Flag parsing ──────────────────────────────────────────────
 function hasFlag(args: string[], flag: string): boolean {
-  return args.includes(`--${flag}`);
+  return kernelHasFlag(args, flag);
 }
 
 function flagValue(args: string[], flag: string): string | undefined {
-  const eqPrefix = `--${flag}=`;
-  for (const a of args) {
-    if (a.startsWith(eqPrefix)) return a.slice(eqPrefix.length);
-  }
-  const idx = args.indexOf(`--${flag}`);
-  if (idx === -1 || idx + 1 >= args.length) return undefined;
-  const next = args[idx + 1];
-  // MEM-B05: a flag's value must be an actual value, not the next flag.
-  // `index --out --lazy` used to silently take "--lazy" as the --out path and
-  // write a file literally named "--lazy". If the next token is itself a flag,
-  // the user forgot the value — bail loudly with an actionable hint rather than
-  // doing something surprising and destructive on disk.
-  if (next.startsWith("--")) {
+  if (diagnoseFlagValue(args, flag) === "swallowed") {
     fail(
       "MISSING_FLAG_VALUE",
       `--${flag} is missing its value`,
       `--${flag} needs a path, e.g. --${flag} memory/index.json`,
     );
   }
-  return next;
+  return getFlagValue(args, flag);
 }
 
 function parseIdSourceFlag(args: string[]): IdSource | undefined {
   const raw = flagValue(args, "id-source");
   if (raw === undefined) return undefined;
-  const val = raw.trim().toLowerCase();
-  if (val === "title" || val === "name") return val;
-  fail(
-    "INVALID_FLAG_VALUE",
-    `Invalid --id-source "${raw}": expected "title" or "name"`,
-    "Use --id-source title or --id-source name",
-  );
+  try {
+    return parseIdSourceValue(raw);
+  } catch (err) {
+    fail(
+      "INVALID_FLAG_VALUE",
+      err instanceof Error ? err.message : String(err),
+      "Use --id-source title or --id-source name",
+    );
+  }
 }
 
 const VALUE_FLAGS = new Set(["out", "id-source", "by"]);
 
 function positionalArgs(args: string[]): string[] {
-  const out: string[] = [];
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (a.startsWith("--")) {
-      const flagName = a.slice(2);
-      if (VALUE_FLAGS.has(flagName) && i + 1 < args.length && !args[i + 1].startsWith("--")) {
-        i++;
-      }
-      continue;
-    }
-    out.push(a);
-  }
-  return out;
+  return parsePositionalArgs(args, VALUE_FLAGS);
 }
 
 // ── Version ───────────────────────────────────────────────────

@@ -56,13 +56,21 @@
       "kind": "part",
       "name": "hook",
       "partLabel": "hook"
+    },
+    {
+      "doors": 2,
+      "importedBy": [],
+      "importedByTests": [],
+      "kind": "part",
+      "name": "root",
+      "partLabel": "the repository root"
     }
   ],
   "changes": {
     "fileCounts": {
-      "added": 1,
+      "added": 17,
       "assigned": 0,
-      "changed": 35,
+      "changed": 72,
       "moved": 0,
       "parts": 8,
       "removed": 0,
@@ -70,21 +78,80 @@
     },
     "items": [
       {
+        "kind": "door",
+        "sentence": "CI's pull request trigger no longer names `.github/workflows/**`, `apps/**`, `atlas/**`, `codecov.yml`, `package-lock.json`, `package.json`, `packages/**`, `site/**` and `tsconfig.base.json`.",
+        "subjects": [
+          ".github/workflows/ci.yml"
+        ]
+      },
+      {
+        "kind": "door",
+        "sentence": "CI's push trigger now also names `eslint.config.js`.",
+        "subjects": [
+          ".github/workflows/ci.yml"
+        ]
+      },
+      {
+        "kind": "door",
+        "sentence": "CI now also runs packages/cli/esbuild.config.mjs, packages/cli/src/tests/binary.test.ts, packages/cli/src/tests/fuzz.test.ts and 1 more.",
+        "subjects": [
+          ".github/workflows/ci.yml",
+          "packages/cli/esbuild.config.mjs",
+          "packages/cli/src/tests/binary.test.ts",
+          "packages/cli/src/tests/fuzz.test.ts",
+          "packages/cli/src/tests/sites-a11y.test.ts"
+        ]
+      },
+      {
+        "kind": "door",
+        "sentence": "And 5 more changes to doors.",
+        "subjects": []
+      },
+      {
+        "kind": "landing",
+        "sentence": ".github/dependabot.yml is now read by packages/cli/src/tests/sites-a11y.test.ts.",
+        "subjects": [
+          ".github/dependabot.yml",
+          "packages/cli/src/tests/sites-a11y.test.ts"
+        ]
+      },
+      {
+        "kind": "landing",
+        "sentence": ".github/workflows/ci.yml is now read by packages/cli/src/tests/sites-a11y.test.ts.",
+        "subjects": [
+          ".github/workflows/ci.yml",
+          "packages/cli/src/tests/sites-a11y.test.ts"
+        ]
+      },
+      {
+        "kind": "landing",
+        "sentence": "README.md is now also read by packages/cli/src/tests/binary.test.ts.",
+        "subjects": [
+          "README.md",
+          "packages/cli/src/tests/binary.test.ts"
+        ]
+      },
+      {
+        "kind": "landing",
+        "sentence": "And 19 more new writers and readers of places.",
+        "subjects": []
+      },
+      {
         "kind": "counts",
-        "sentence": "Nothing structural changed since 2026-11-26; 1 file added and 35 changed content.",
+        "sentence": "17 files added and 72 changed content, across 8 parts.",
         "subjects": []
       }
     ],
     "since": {
-      "commit": "63c68310002afbdedf0e6dd732b42ab55525dc34",
-      "generatedAt": "2026-11-26T06:38:29.675Z"
+      "commit": "8e9a4c5fc6bd19f2aad34894f5318200f72eef16",
+      "generatedAt": "2026-12-05T18:41:56.359Z"
     },
-    "unchanged": true
+    "unchanged": false
   },
   "changesTogether": [
     {
-      "a": "packages/cli/src/pretool-rules.ts",
-      "b": "packages/cli/src/tests/pretool.test.ts",
+      "a": "packages/cli/src/doctor.ts",
+      "b": "packages/cli/src/help.ts",
       "either": 7,
       "partLabels": [
         "cli",
@@ -100,6 +167,21 @@
     {
       "a": "packages/cli/src/cli.ts",
       "b": "packages/cli/src/doctor.ts",
+      "either": 6,
+      "partLabels": [
+        "cli",
+        "cli"
+      ],
+      "parts": [
+        "cli",
+        "cli"
+      ],
+      "relation": "inside",
+      "shared": 5
+    },
+    {
+      "a": "packages/cli/src/pretool-rules.ts",
+      "b": "packages/cli/src/tests/pretool.test.ts",
       "either": 9,
       "partLabels": [
         "cli",
@@ -110,42 +192,12 @@
         "cli"
       ],
       "relation": "inside",
-      "shared": 6
+      "shared": 7
     },
     {
-      "a": "packages/cli/src/doctor.ts",
-      "b": "packages/cli/src/help.ts",
-      "either": 9,
-      "partLabels": [
-        "cli",
-        "cli"
-      ],
-      "parts": [
-        "cli",
-        "cli"
-      ],
-      "relation": "inside",
-      "shared": 6
-    },
-    {
-      "a": "packages/cli/src/cli.ts",
-      "b": "packages/cli/src/help.ts",
-      "either": 10,
-      "partLabels": [
-        "cli",
-        "cli"
-      ],
-      "parts": [
-        "cli",
-        "cli"
-      ],
-      "relation": "inside",
-      "shared": 6
-    },
-    {
-      "a": "packages/cli/src/cli.ts",
+      "a": "packages/cli/src/help.ts",
       "b": "packages/cli/src/tests/doctor.test.ts",
-      "either": 10,
+      "either": 8,
       "partLabels": [
         "cli",
         "cli"
@@ -156,17 +208,32 @@
       ],
       "relation": "inside",
       "shared": 6
+    },
+    {
+      "a": "packages/cli/src/cli.ts",
+      "b": "packages/cli/src/help.ts",
+      "either": 7,
+      "partLabels": [
+        "cli",
+        "cli"
+      ],
+      "parts": [
+        "cli",
+        "cli"
+      ],
+      "relation": "inside",
+      "shared": 5
     }
   ],
   "changesTogetherNote": [
-    "6 files changed together with their own tests, as expected.",
+    "4 files changed together with their own tests, as expected.",
     "Confidence is low: fewer than 25 source files reach 10 revisions in the window.",
-    "Window: 180 days; a pair counts from 3 shared commits, since 1 source file reaches 10 revisions; the floor rises to 10 when 25 do."
+    "Window: 180 days; a pair counts from 3 shared commits, since 0 source files reach 10 revisions; the floor rises to 10 when 25 do."
   ],
-  "changesTogetherWithTests": 6,
-  "commit": "8e9a4c5fc6bd19f2aad34894f5318200f72eef16",
+  "changesTogetherWithTests": 4,
+  "commit": "18e6e42ea7e264be3e86a374eb6203db5bbc0281",
   "defaultBranch": "main",
-  "derived": "9 parts, mostly Markdown (236 files); code in TypeScript (91), CSS (8), JavaScript (7), Astro (4) and PowerShell (1). Work enters through 6 doors; the busiest is CI, which reaches 6 parts. It publishes @mcptoolshop/loadout-os to npm. It deploys a site to GitHub Pages. People run ai-loadout, claude-memories, claude-rules and loadout-os.",
+  "derived": "9 parts, mostly Markdown (237 files); code in TypeScript (104), CSS (8), JavaScript (8), Astro (4) and PowerShell (1). Work enters through 7 doors; the busiest is CI, which reaches 7 parts. It publishes @mcptoolshop/loadout-os to npm. It deploys a site to GitHub Pages. People run ai-loadout, claude-memories, claude-rules and loadout-os.",
   "doors": [
     {
       "builds": [
@@ -175,21 +242,26 @@
         "packages/memories/src/",
         "packages/rules/src/"
       ],
-      "checks": [],
-      "checksCount": 0,
-      "checksMore": 0,
+      "checks": [
+        "apps/hook/loadout-hook.mjs",
+        "apps/",
+        "eslint.config.js",
+        "packages/cli/"
+      ],
+      "checksCount": 4,
+      "checksMore": 32,
       "file": ".github/workflows/ci.yml",
       "held": [
         {
           "checks": [],
           "checksMore": 0,
-          "lead": "on a push to main",
+          "lead": "except when run by hand",
           "runs": [
             "site/astro.config.mjs",
             "site/src/"
           ],
           "runsMore": 0,
-          "when": "on a push to main"
+          "when": "except when run by hand"
         }
       ],
       "id": ".github/workflows/ci.yml",
@@ -200,27 +272,32 @@
         {
           "boundary": "cli",
           "depth": 0,
-          "files": 23
+          "files": 32
         },
         {
           "boundary": "hook",
           "depth": 0,
-          "files": 1
+          "files": 2
         },
         {
           "boundary": "kernel",
           "depth": 0,
-          "files": 23
+          "files": 24
         },
         {
           "boundary": "memories",
           "depth": 0,
-          "files": 20
+          "files": 23
+        },
+        {
+          "boundary": "root",
+          "depth": 0,
+          "files": 1
         },
         {
           "boundary": "rules",
           "depth": 0,
-          "files": 17
+          "files": 18
         },
         {
           "boundary": "site",
@@ -230,31 +307,35 @@
       ],
       "runs": [
         "apps/hook/esbuild.config.mjs",
+        "packages/cli/esbuild.config.mjs",
+        "packages/cli/src/tests/binary.test.ts",
         "packages/cli/src/tests/console.test.ts",
         "packages/cli/src/tests/dispatch.test.ts",
         "packages/cli/src/tests/doctor.test.ts",
+        "packages/cli/src/tests/fuzz.test.ts",
         "packages/cli/src/tests/help.test.ts",
         "packages/cli/src/tests/hook.test.ts",
         "packages/cli/src/tests/pretool.test.ts",
         "packages/cli/src/tests/public-hygiene.test.ts",
         "packages/cli/src/tests/refresh.test.ts",
         "packages/cli/src/tests/report.test.ts",
+        "packages/cli/src/tests/sites-a11y.test.ts",
         "packages/cli/src/tests/split.test.ts",
         "packages/cli/src/tests/wrapped.test.ts",
         "packages/kernel/src/tests/",
         "packages/memories/src/tests/",
         "packages/rules/src/tests/"
       ],
-      "runsCount": 15,
-      "runsMore": 35,
+      "runsCount": 19,
+      "runsMore": 44,
       "sends": [
         "uploads coverage to Codecov",
         "deploys the site on a push to main"
       ],
       "stages": [],
       "triggers": [
-        "on a pull request touching 9 paths",
-        "on a push to main touching 9 paths",
+        "on a pull request",
+        "on a push to main touching 10 paths",
         "or by hand"
       ],
       "untracked": ".claude/loadout/, which is not tracked"
@@ -266,9 +347,14 @@
         "packages/memories/src/",
         "packages/rules/src/"
       ],
-      "checks": [],
-      "checksCount": 0,
-      "checksMore": 0,
+      "checks": [
+        "apps/hook/loadout-hook.mjs",
+        "apps/",
+        "eslint.config.js",
+        "packages/cli/"
+      ],
+      "checksCount": 4,
+      "checksMore": 32,
       "file": ".github/workflows/release.yml",
       "id": ".github/workflows/release.yml",
       "landings": [],
@@ -278,58 +364,90 @@
         {
           "boundary": "cli",
           "depth": 0,
-          "files": 24
+          "files": 32
         },
         {
           "boundary": "hook",
           "depth": 0,
-          "files": 1
+          "files": 2
         },
         {
           "boundary": "kernel",
           "depth": 0,
-          "files": 23
+          "files": 24
         },
         {
           "boundary": "memories",
           "depth": 0,
-          "files": 20
+          "files": 23
+        },
+        {
+          "boundary": "root",
+          "depth": 0,
+          "files": 1
         },
         {
           "boundary": "rules",
           "depth": 0,
-          "files": 17
+          "files": 18
         }
       ],
       "runs": [
         "apps/hook/esbuild.config.mjs",
         "packages/cli/esbuild.config.mjs",
+        "packages/cli/src/tests/binary.test.ts",
         "packages/cli/src/tests/console.test.ts",
         "packages/cli/src/tests/dispatch.test.ts",
         "packages/cli/src/tests/doctor.test.ts",
+        "packages/cli/src/tests/fuzz.test.ts",
         "packages/cli/src/tests/help.test.ts",
         "packages/cli/src/tests/hook.test.ts",
         "packages/cli/src/tests/pretool.test.ts",
         "packages/cli/src/tests/public-hygiene.test.ts",
         "packages/cli/src/tests/refresh.test.ts",
         "packages/cli/src/tests/report.test.ts",
+        "packages/cli/src/tests/sites-a11y.test.ts",
         "packages/cli/src/tests/split.test.ts",
         "packages/cli/src/tests/wrapped.test.ts",
         "packages/kernel/src/tests/",
         "packages/memories/src/tests/",
         "packages/rules/src/tests/"
       ],
-      "runsCount": 16,
-      "runsMore": 36,
+      "runsCount": 19,
+      "runsMore": 44,
       "sends": [
-        "publishes @mcptoolshop/loadout-os to npm",
-        "creates a GitHub release"
+        "uploads dist-tarballs/* and files named at run time to the release",
+        "publishes @mcptoolshop/loadout-os to npm and creates a GitHub release (on a run by hand, only with dry_run false)"
       ],
       "stages": [],
       "triggers": [
-        "when a tag matching `v*` is pushed"
+        "when a tag matching `v*` is pushed",
+        "or by hand"
       ],
       "untracked": ".claude/loadout/, which is not tracked"
+    },
+    {
+      "checks": [],
+      "checksCount": 0,
+      "checksMore": 0,
+      "file": ".github/workflows/scorecard.yml",
+      "id": ".github/workflows/scorecard.yml",
+      "landings": [],
+      "name": "OpenSSF Scorecard",
+      "pushes": false,
+      "reach": [],
+      "runs": [],
+      "runsCount": 0,
+      "runsMore": 0,
+      "sends": [
+        "uploads a SARIF report to code scanning"
+      ],
+      "stages": [],
+      "triggers": [
+        "on a `branch_protection_rule` event",
+        "on a schedule (`41 9 * * 6`), Saturday at 09:41 UTC",
+        "or by hand"
+      ]
     },
     {
       "checks": [],
@@ -345,12 +463,12 @@
         {
           "boundary": "memories",
           "depth": 0,
-          "files": 9
+          "files": 11
         },
         {
           "boundary": "kernel",
-          "depth": 2,
-          "files": 11
+          "depth": 1,
+          "files": 12
         }
       ],
       "runs": [
@@ -380,8 +498,8 @@
         },
         {
           "boundary": "kernel",
-          "depth": 3,
-          "files": 11
+          "depth": 2,
+          "files": 12
         }
       ],
       "runs": [
@@ -407,7 +525,7 @@
         {
           "boundary": "kernel",
           "depth": 0,
-          "files": 9
+          "files": 8
         }
       ],
       "runs": [
@@ -554,21 +672,21 @@
   ],
   "engine": "1.28.0",
   "generated": [],
-  "generatedAt": "2026-12-05T18:41:56.359Z",
+  "generatedAt": "2026-12-29T22:05:48.020Z",
   "limits": [
-    "6 writes and 31 reads use paths built at run time and are not named here.",
+    "6 writes and 36 reads use paths built at run time and are not named here.",
     "1 write goes to places this repository does not track, so it is not listed as generated.",
-    "7 writes and 69 reads go to a path their caller passes, not to this repository.",
-    "2 writes and 32 reads go to the directory the command is run in, not to this repository.",
-    "8 writes and 16 reads go to the home directory (.ai-loadout/) or a path their caller passes, not to this repository.",
+    "7 writes and 79 reads go to a path their caller passes, not to this repository.",
+    "3 writes and 34 reads go to the directory the command is run in, not to this repository.",
+    "8 writes and 13 reads go to the home directory (.ai-loadout/) or a path their caller passes, not to this repository.",
     "8 writes and 1 read go to a temporary directory, not to this repository.",
-    "2 writes and 5 reads go to the directory the command is run in (.claude/ and MEMORY.md/) or the home directory (.claude/), not to this repository.",
-    "4 reads go to the directory the command is run in (.claude/ and MEMORY.md/), the home directory (.claude/) or a temporary directory, not to this repository.",
-    "2 writes and 2 reads go to the home directory (.ai-loadout/), not to this repository.",
+    "7 reads go to the directory the command is run in (.claude/ and MEMORY.md/), the home directory (.claude/) or a temporary directory, not to this repository.",
+    "1 write and 5 reads go to the directory the command is run in (.claude/, MEMORY.md/ and memory/) or the home directory (.claude/), not to this repository.",
+    "2 writes and 4 reads go to the home directory (.ai-loadout/), not to this repository.",
+    "5 reads go to the directory the command is run in (.claude/) or a path their caller passes, not to this repository.",
     "2 reads go to the directory the command is run in (.claude/ and MEMORY.md/), the home directory (.claude/), a temporary directory or a path their caller passes, not to this repository.",
-    "1 write and 1 read go to the directory the command is run in (.claude/ and memory/) or a path their caller passes, not to this repository.",
-    "1 write goes to the directory the command is run in (.claude/ and memory/), the home directory (.claude/) or a path its caller passes, not to this repository.",
-    "7 commands are built at run time and not followed, 6 of them in tests.",
+    "1 read goes to the directory the command is run in (.claude/ and MEMORY.md/), the home directory (.claude/) or a path its caller passes, not to this repository.",
+    "14 commands are built at run time and not followed, 13 of them in tests.",
     "Statistics confidence is low: fewer than 25 source files reach 10 revisions in the window."
   ],
   "mainDoor": ".github/workflows/ci.yml",
@@ -596,12 +714,15 @@
   ],
   "summary": null,
   "summaryFrom": null,
-  "testFiles": 48,
+  "testFiles": 56,
   "testedBy": {
-    "cli": 13,
-    "hook": 0,
+    "cli": 15,
+    "hook": 1,
     "site": 0
   },
+  "testedByScript": [
+    "hook"
+  ],
   "testedCodeParts": 3,
   "unnamedWrites": 6,
   "unread": [],
@@ -609,16 +730,13 @@
   "unreadNote": [],
   "untested": [
     {
-      "part": "hook",
-      "partLabel": "hook",
-      "testedBy": 0
-    },
-    {
       "part": "site",
       "partLabel": "site",
       "testedBy": 0
     }
   ],
-  "untestedNote": [],
+  "untestedNote": [
+    "hook is tested only by its package's own test script, which a workflow runs."
+  ],
   "written": 0
 }

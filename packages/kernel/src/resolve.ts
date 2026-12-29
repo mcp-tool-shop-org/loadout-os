@@ -15,7 +15,7 @@
 import { readFileSync, existsSync } from "node:fs";
 import { dirname, join, resolve as resolvePath } from "node:path";
 import { homedir } from "node:os";
-import type { LoadoutIndex, LoadoutEntry, MergedIndex, Priority } from "./types.js";
+import type { LoadoutIndex, MergedIndex, Priority } from "./types.js";
 import { mergeIndexes } from "./merge.js";
 
 // ── Types ────────────────────────────────────────────────────────

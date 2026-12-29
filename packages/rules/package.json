@@ -25,11 +25,12 @@
   "files": [
     "dist",
     "!dist/**/*.map",
+    "!dist/tests/**",
+    "!dist/**/*.test.*",
     "README.md",
     "CHANGELOG.md",
     "LICENSE",
-    "SECURITY.md",
-    "logo.png"
+    "SECURITY.md"
   ],
   "keywords": [
     "claude",
@@ -43,13 +44,20 @@
   ],
   "author": "mcp-tool-shop",
   "license": "MIT",
+  "homepage": "https://github.com/mcp-tool-shop-org/loadout-os#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mcp-tool-shop-org/loadout-os.git",
+    "directory": "packages/rules"
+  },
+  "bugs": {
+    "url": "https://github.com/mcp-tool-shop-org/loadout-os/issues"
+  },
   "engines": {
     "node": ">=20"
   },
   "devDependencies": {
-    "@types/node": "^22.0.0",
-    "c8": "^11.0.0",
-    "typescript": "^5.7.0"
+    "c8": "^11.0.0"
   },
   "dependencies": {
     "@mcptoolshop/ai-loadout": "^1.0.1"

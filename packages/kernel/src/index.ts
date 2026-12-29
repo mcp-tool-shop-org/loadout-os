@@ -58,3 +58,12 @@ export type {
 // ── Runtime (Agent Contract) ─────────────────────────────────
 export { planLoad, recordLoad, manualLookup } from "./runtime.js";
 export type { RuntimeOptions, LoadPlan } from "./runtime.js";
+
+// ── Shared CLI & I/O helpers ─────────────────────────────────
+export {
+  hasFlag,
+  getFlagValue,
+  diagnoseFlagValue,
+  parsePositionalArgs,
+  writeAtomic,
+} from "./cli-helpers.js";

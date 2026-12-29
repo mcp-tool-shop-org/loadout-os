@@ -12,7 +12,7 @@
  * all under an OS file lock (F-07, F-10, F-12, F-16, F-21, F-23, F-31).
  */
 
-import {
+import fs, {
   writeFileSync,
   readFileSync,
   existsSync,
@@ -36,7 +36,9 @@ import {
   validateMemory,
   validateMemoryIndex,
   syncSummaries,
+  parseIdSourceValue,
   type IdSource,
+  type MemoryFileSnapshot,
   type MemoryIndex,
   type ValidateMemoryOptions,
 } from "@mcptoolshop/claude-memories";
@@ -51,7 +53,6 @@ import {
   BOLD,
   DIM,
   RESET,
-  GREEN,
   YELLOW,
   RED,
   CYAN,
@@ -361,10 +362,57 @@ function runGit(
   };
 }
 
+const GIT_SHA_RE = /^[0-9a-f]{40}$/i;
+
+/**
+ * Resolve a loose git ref (e.g. `"HEAD"` or `"refs/heads/main"`) directly from
+ * `.git` / bare repo metadata without spawning a git subprocess. Returns `null`
+ * if packed, missing, or unreadable so callers fall back safely to `runGit`.
+ */
+function readLooseGitSha(gitDir: string, refName: string): string | null {
+  try {
+    let ref = refName;
+    for (let depth = 0; depth < 4; depth++) {
+      const refPath = join(gitDir, ...ref.split("/"));
+      if (!existsSync(refPath)) return null;
+      const raw = readFileSync(refPath, "utf-8").trim();
+      if (GIT_SHA_RE.test(raw)) return raw.toLowerCase();
+      if (raw.startsWith("ref:")) {
+        ref = raw.slice(4).trim();
+        continue;
+      }
+      return null;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Return true iff `srcPath` and `dstPath` both exist as files with identical byte contents.
+ */
+function filesHaveSameContent(srcPath: string, dstPath: string): boolean {
+  try {
+    const srcStat = statSync(srcPath);
+    const dstStat = statSync(dstPath);
+    if (!srcStat.isFile() || !dstStat.isFile() || srcStat.size !== dstStat.size) {
+      return false;
+    }
+    return Buffer.compare(fs.readFileSync(srcPath), fs.readFileSync(dstPath)) === 0;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Snapshot all `.md` files from `storeDir` into `snapshotRepo` on branch `main`,
  * and optionally push `main` to `mirrorRepo` (initialising bare mirror with `-b main`).
  * Exits non-zero on a failed commit or push; "no change" is success (F-10, F-31).
+ *
+ * Perf (903a453c): skips unchanged file copies, skips `git add`/`git diff` when
+ * no `.md` files changed and `HEAD` exists, reads `HEAD` SHA once, and skips
+ * `git push` when the bare mirror's `refs/heads/main` already matches `HEAD`.
  */
 export function runSnapshotAndMirror(opts: {
   storeDir: string;
@@ -383,7 +431,9 @@ export function runSnapshotAndMirror(opts: {
   if (!existsSync(snapshotRepo)) {
     mkdirSync(snapshotRepo, { recursive: true });
   }
-  if (!existsSync(join(snapshotRepo, ".git"))) {
+  const gitDir = join(snapshotRepo, ".git");
+  let newlyInitialized = false;
+  if (!existsSync(gitDir)) {
     const init = runGit(snapshotRepo, ["init", "-q", "-b", "main", snapshotRepo], timeoutMs);
     if (init.status !== 0) {
       throw new RefreshError(
@@ -392,16 +442,22 @@ export function runSnapshotAndMirror(opts: {
         1,
       );
     }
+    newlyInitialized = true;
   }
 
-  // Copy store *.md files into snapshotRepo and remove deleted *.md files
+  // Copy only changed store *.md files into snapshotRepo and remove deleted *.md files
   const storeMdFiles = new Set<string>();
+  let filesChanged = false;
   for (const entry of readdirSync(storeDir)) {
     const full = join(storeDir, entry);
     try {
       if (statSync(full).isFile() && extname(entry) === ".md") {
         storeMdFiles.add(entry);
-        copyFileSync(full, join(snapshotRepo, entry));
+        const destFile = join(snapshotRepo, entry);
+        if (!filesHaveSameContent(full, destFile)) {
+          fs.copyFileSync(full, destFile);
+          filesChanged = true;
+        }
       }
     } catch {
       /* ignore unreadable */
@@ -414,63 +470,81 @@ export function runSnapshotAndMirror(opts: {
     try {
       if (statSync(full).isFile() && extname(entry) === ".md" && !storeMdFiles.has(entry)) {
         unlinkSync(full);
+        filesChanged = true;
       }
     } catch {
       /* ignore */
     }
   }
 
-  const addRes = runGit(snapshotRepo, ["add", "-A"], timeoutMs);
-  if (addRes.status !== 0) {
-    throw new RefreshError(
-      "SNAPSHOT_COMMIT_FAILED",
-      `git add failed in ${snapshotRepo}: ${addRes.stderr.trim()}`,
-      1,
-    );
-  }
-
-  const diffRes = runGit(snapshotRepo, ["diff", "--cached", "--quiet"], timeoutMs);
   let committed = false;
   let noChange = false;
   let sha: string | undefined;
+  let headFullSha: string | null = newlyInitialized ? null : readLooseGitSha(gitDir, "HEAD");
 
-  if (diffRes.status === 0) {
-    // No staged changes — "No change" is success (F-10)
+  if (!filesChanged && headFullSha) {
+    // No .md files added, modified, or deleted and repo already has HEAD -> skip git add/diff
     noChange = true;
   } else {
-    const commitRes = runGit(
-      snapshotRepo,
-      [
-        "-c",
-        "user.name=loadout-os",
-        "-c",
-        "user.email=loadout-os@localhost",
-        "commit",
-        "-q",
-        "-m",
-        note,
-      ],
-      timeoutMs,
-    );
-    if (commitRes.status !== 0) {
+    const addRes = runGit(snapshotRepo, ["add", "-A"], timeoutMs);
+    if (addRes.status !== 0) {
       throw new RefreshError(
         "SNAPSHOT_COMMIT_FAILED",
-        `git commit failed in ${snapshotRepo}: ${(commitRes.stderr || commitRes.stdout).trim()}`,
+        `git add failed in ${snapshotRepo}: ${addRes.stderr.trim()}`,
         1,
       );
     }
-    committed = true;
-    const rev = runGit(snapshotRepo, ["rev-parse", "--short", "HEAD"], timeoutMs);
-    if (rev.status === 0) {
-      sha = rev.stdout.trim();
+
+    const diffRes = runGit(snapshotRepo, ["diff", "--cached", "--quiet"], timeoutMs);
+    if (diffRes.status === 0) {
+      // No staged changes — "No change" is success (F-10)
+      noChange = true;
+    } else {
+      const commitRes = runGit(
+        snapshotRepo,
+        [
+          "-c",
+          "user.name=loadout-os",
+          "-c",
+          "user.email=loadout-os@localhost",
+          "commit",
+          "-q",
+          "-m",
+          note,
+        ],
+        timeoutMs,
+      );
+      if (commitRes.status !== 0) {
+        throw new RefreshError(
+          "SNAPSHOT_COMMIT_FAILED",
+          `git commit failed in ${snapshotRepo}: ${(commitRes.stderr || commitRes.stdout).trim()}`,
+          1,
+        );
+      }
+      committed = true;
+      headFullSha = readLooseGitSha(gitDir, "HEAD");
+      if (!headFullSha) {
+        const rev = runGit(snapshotRepo, ["rev-parse", "--verify", "HEAD"], timeoutMs);
+        if (rev.status === 0 && rev.stdout.trim()) {
+          headFullSha = rev.stdout.trim().toLowerCase();
+        }
+      }
+      if (headFullSha) {
+        sha = headFullSha.slice(0, 7);
+      }
     }
   }
 
   let mirrored = false;
   if (mirrorRepo) {
     // Check if snapshotRepo has at least one commit to push
-    const headCheck = runGit(snapshotRepo, ["rev-parse", "--verify", "HEAD"], timeoutMs);
-    if (headCheck.status === 0) {
+    if (!headFullSha) {
+      const headCheck = runGit(snapshotRepo, ["rev-parse", "--verify", "HEAD"], timeoutMs);
+      if (headCheck.status === 0 && headCheck.stdout.trim()) {
+        headFullSha = headCheck.stdout.trim().toLowerCase();
+      }
+    }
+    if (headFullSha) {
       const mirrorParent = dirname(mirrorRepo);
       if (!existsSync(mirrorParent)) {
         throw new RefreshError(
@@ -490,15 +564,33 @@ export function runSnapshotAndMirror(opts: {
           );
         }
       }
-      const pushRes = runGit(snapshotRepo, ["push", "-q", mirrorRepo, "HEAD:refs/heads/main"], timeoutMs);
-      if (pushRes.status !== 0) {
-        throw new RefreshError(
-          "MIRROR_PUSH_FAILED",
-          `git push to mirror ${mirrorRepo} failed: ${(pushRes.stderr || pushRes.stdout).trim()}`,
-          1,
-        );
+
+      // Skip `git push` when mirrorRepo is a valid bare repo whose refs/heads/main already equals HEAD
+      let mirrorUpToDate = false;
+      try {
+        if (statSync(mirrorRepo).isDirectory() && existsSync(join(mirrorRepo, "HEAD"))) {
+          const mirrorMainSha = readLooseGitSha(mirrorRepo, "refs/heads/main");
+          if (mirrorMainSha && mirrorMainSha === headFullSha) {
+            mirrorUpToDate = true;
+          }
+        }
+      } catch {
+        mirrorUpToDate = false;
       }
-      mirrored = true;
+
+      if (mirrorUpToDate) {
+        mirrored = true;
+      } else {
+        const pushRes = runGit(snapshotRepo, ["push", "-q", mirrorRepo, "HEAD:refs/heads/main"], timeoutMs);
+        if (pushRes.status !== 0) {
+          throw new RefreshError(
+            "MIRROR_PUSH_FAILED",
+            `git push to mirror ${mirrorRepo} failed: ${(pushRes.stderr || pushRes.stdout).trim()}`,
+            1,
+          );
+        }
+        mirrored = true;
+      }
     }
   }
 
@@ -689,14 +781,17 @@ export function runRefresh(opts: RefreshOptions): RefreshResult {
       }
     }
 
-    // Optional pre-validation summary sync (--fix)
+    // Optional pre-validation summary sync (--fix); reuse cached non-subindex topic
+    // snapshots in analyzeMemoryMd so topic files are read and parsed only once (903a453c).
+    let preloadedTopics: Record<string, MemoryFileSnapshot> | undefined;
     if (opts.fixSummaries && !dryRun) {
-      syncSummaries(memoryMd, { fix: true });
+      const syncRes = syncSummaries(memoryMd, { fix: true });
+      preloadedTopics = syncRes.topicSnapshots;
     }
 
     // ── (a) index the store ──────────────────────────────────────
     const projectMode = !!project;
-    const analysis = analyzeMemoryMd(memoryMd);
+    const analysis = analyzeMemoryMd(memoryMd, preloadedTopics ? { preloadedTopics } : undefined);
     const storeIndex = generateMemoryIndex(analysis, {
       idSource: opts.idSource,
       projectMode,
@@ -962,14 +1057,16 @@ export function printRefreshAndon(issues: ValidationIssue[]): void {
 export function parseIdSourceFlag(args: string[]): IdSource | undefined {
   const raw = flagValue(args, "id-source");
   if (raw === undefined) return undefined;
-  const val = raw.trim().toLowerCase();
-  if (val === "title" || val === "name") return val;
-  fail(
-    "INVALID_FLAG_VALUE",
-    `Invalid --id-source "${raw}": expected "title" or "name".`,
-    "Use '--id-source title' or '--id-source name'.",
-    1,
-  );
+  try {
+    return parseIdSourceValue(raw);
+  } catch (err) {
+    fail(
+      "INVALID_FLAG_VALUE",
+      `${err instanceof Error ? err.message : String(err)}.`,
+      "Use '--id-source title' or '--id-source name'.",
+      1,
+    );
+  }
 }
 
 /**

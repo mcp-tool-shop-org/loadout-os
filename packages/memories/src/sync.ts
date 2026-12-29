@@ -4,15 +4,32 @@
  *   sub-indexes against each topic file's frontmatter `description` (F-02 / F-09 / F-21).
  * - placeMemoryEntry / moveMemoryEntry: place or move a topic file bullet into a target
  *   index file (`MEMORY.md` or `index-<name>.md`) atomically (F-19 / F-21).
+ *
+ * Security (c38f59df) & Perf (903a453c):
+ * - All reads and writes enforce canonical store-root containment and reject symlink targets.
+ * - `syncSummaries` reads and parses each referenced topic file once, and attaches cached
+ *   non-subindex `MemoryFileSnapshot` records non-enumerably so `runRefresh` can pass them
+ *   straight into `analyzeMemoryMd`.
  */
 
-import { readFileSync, writeFileSync, renameSync, existsSync } from "node:fs";
+import fs, { existsSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { parseFrontmatter } from "@mcptoolshop/ai-loadout";
+import { estimateTokens } from "@mcptoolshop/ai-loadout";
 import { parseMemoryMd } from "./parser.js";
-import { detectSubindex } from "./analyze.js";
-import { resolveRefPath } from "./paths.js";
+import {
+  classifySubindexFromMetadata,
+  frontmatterHooks,
+  snapshotFileKey,
+} from "./analyze.js";
+import {
+  assertContainedWriteTarget,
+  isCanonicalInsideStoreRoot,
+  resolveCanonicalStorePath,
+  resolveRefPathInStore,
+  writeAtomicInStore,
+} from "./paths.js";
 import { summariesMatch } from "./validate.js";
+import type { MemoryFileSnapshot } from "./types.js";
 
 const MAIN_CLIP = 120;
 const SUBINDEX_CLIP = 140;
@@ -21,12 +38,6 @@ function clipSummary(s: string, maxLen: number): string {
   const clean = s.replace(/\s+/g, " ").trim();
   if (clean.length <= maxLen) return clean;
   return clean.slice(0, maxLen - 1).trimEnd() + "…";
-}
-
-function writeAtomic(filePath: string, content: string): void {
-  const tmpPath = `${filePath}.tmp-${process.pid}`;
-  writeFileSync(tmpPath, content, "utf-8");
-  renameSync(tmpPath, filePath);
 }
 
 export interface SyncChange {
@@ -41,6 +52,19 @@ export interface SyncSummariesResult {
   memoryMd: string;
   fixed: boolean;
   changes: SyncChange[];
+  /**
+   * Non-enumerable cache of non-subindex topic snapshots parsed during `syncSummaries`
+   * so downstream `analyzeMemoryMd` avoids re-reading and re-parsing topic files.
+   */
+  topicSnapshots?: Record<string, MemoryFileSnapshot>;
+}
+
+interface ParsedFileCacheEntry {
+  resolvedPath: string;
+  content: string;
+  parsed: ReturnType<typeof frontmatterHooks.parseFrontmatter>;
+  isSubindex: boolean;
+  defaultPriority?: ReturnType<typeof classifySubindexFromMetadata>["defaultPriority"];
 }
 
 /**
@@ -86,15 +110,48 @@ function rewriteRefLine(line: string, newDesc: string): string {
   return line;
 }
 
+function getOrLoadParsedFile(
+  resolvedPath: string,
+  refPathForClassify: string,
+  cache: Map<string, ParsedFileCacheEntry>,
+): ParsedFileCacheEntry | null {
+  const key = snapshotFileKey(resolvedPath);
+  const existing = cache.get(key);
+  if (existing) return existing;
+
+  let content: string;
+  try {
+    content = fs.readFileSync(resolvedPath, "utf-8");
+  } catch {
+    return null;
+  }
+  const parsed = frontmatterHooks.parseFrontmatter(content);
+  const subCheck = classifySubindexFromMetadata(refPathForClassify, parsed.metadata);
+  const entry: ParsedFileCacheEntry = {
+    resolvedPath,
+    content,
+    parsed,
+    isSubindex: subCheck.isSubindex,
+    defaultPriority: subCheck.defaultPriority,
+  };
+  cache.set(key, entry);
+  return entry;
+}
+
 /**
- * Recursively discover all sub-index files reachable from `absMemoryMd` (with cycle guard).
+ * Recursively discover all sub-index files reachable from `absMemoryMd` (with
+ * cycle guard and canonical store-root containment), caching raw index and topic
+ * file contents to avoid redundant reads/parses.
  */
 function discoverLinkedSubindexes(
   absMemoryMd: string,
   storeDir: string,
   parentDir: string,
+  canonicalStoreRoot: string,
+  fileCache: Map<string, ParsedFileCacheEntry>,
+  indexRawCache: Map<string, string>,
 ): { absPath: string; label: string }[] {
-  const visited = new Set<string>([resolve(absMemoryMd)]);
+  const visited = new Set<string>([snapshotFileKey(absMemoryMd)]);
   const queue: { absPath: string; currentDir: string; currentParent: string }[] = [
     { absPath: absMemoryMd, currentDir: storeDir, currentParent: parentDir },
   ];
@@ -102,30 +159,33 @@ function discoverLinkedSubindexes(
 
   while (queue.length > 0) {
     const current = queue.shift()!;
-    let content: string;
-    try {
-      content = readFileSync(current.absPath, "utf-8");
-    } catch {
-      continue;
+    const currentKey = snapshotFileKey(current.absPath);
+    let content = indexRawCache.get(currentKey);
+    if (content === undefined) {
+      try {
+        content = fs.readFileSync(current.absPath, "utf-8");
+        indexRawCache.set(currentKey, content);
+      } catch {
+        continue;
+      }
     }
     const { refs } = parseMemoryMd(content);
     for (const ref of refs) {
       const resolved =
-        resolveRefPath(ref.path, current.currentDir, current.currentParent) ??
-        resolveRefPath(ref.path, storeDir, parentDir);
+        resolveRefPathInStore(ref.path, canonicalStoreRoot, current.currentDir, current.currentParent) ??
+        resolveRefPathInStore(ref.path, canonicalStoreRoot, storeDir, parentDir);
       if (!resolved || !existsSync(resolved)) continue;
-      const canonical = resolve(resolved);
-      if (visited.has(canonical)) continue;
-      try {
-        const refContent = readFileSync(resolved, "utf-8");
-        if (detectSubindex(ref.path, refContent).isSubindex) {
-          visited.add(canonical);
-          discovered.push({ absPath: resolved, label: ref.path });
-          const subDir = dirname(resolved);
-          queue.push({ absPath: resolved, currentDir: subDir, currentParent: dirname(subDir) });
-        }
-      } catch {
-        // ignore unreadable
+      const canonicalKey = snapshotFileKey(resolved);
+      if (visited.has(canonicalKey)) continue;
+
+      const loaded = getOrLoadParsedFile(resolved, ref.path, fileCache);
+      if (!loaded) continue;
+      if (loaded.isSubindex) {
+        visited.add(canonicalKey);
+        indexRawCache.set(canonicalKey, loaded.content);
+        discovered.push({ absPath: resolved, label: ref.path });
+        const subDir = dirname(resolved);
+        queue.push({ absPath: resolved, currentDir: subDir, currentParent: dirname(subDir) });
       }
     }
   }
@@ -136,7 +196,8 @@ function discoverLinkedSubindexes(
 /**
  * Scan MEMORY.md and all linked sub-index files for bullet summaries that differ
  * from their topic files' frontmatter `description`. When `opts.fix` is true,
- * rewrites the drifted index lines atomically on disk.
+ * rewrites the drifted index lines atomically on disk (rejecting symlinks and
+ * external targets).
  */
 export function syncSummaries(
   memoryMdPath: string,
@@ -145,12 +206,27 @@ export function syncSummaries(
   const absMemoryMd = resolve(memoryMdPath);
   const storeDir = dirname(absMemoryMd);
   const parentDir = dirname(storeDir);
+  const canonicalStoreRoot = resolveCanonicalStorePath(storeDir);
   const fix = !!opts.fix;
   const changes: SyncChange[] = [];
 
+  if (!isCanonicalInsideStoreRoot(absMemoryMd, canonicalStoreRoot)) {
+    throw new Error(`MEMORY.md escapes store root (${canonicalStoreRoot}): ${memoryMdPath}`);
+  }
+
+  const fileCache = new Map<string, ParsedFileCacheEntry>();
+  const indexRawCache = new Map<string, string>();
+
   const indexFilesToScan: { absPath: string; label: string; clipLen: number }[] = [
     { absPath: absMemoryMd, label: "MEMORY.md", clipLen: MAIN_CLIP },
-    ...discoverLinkedSubindexes(absMemoryMd, storeDir, parentDir).map((s) => ({
+    ...discoverLinkedSubindexes(
+      absMemoryMd,
+      storeDir,
+      parentDir,
+      canonicalStoreRoot,
+      fileCache,
+      indexRawCache,
+    ).map((s) => ({
       absPath: s.absPath,
       label: s.label,
       clipLen: SUBINDEX_CLIP,
@@ -158,28 +234,33 @@ export function syncSummaries(
   ];
 
   for (const idxFile of indexFilesToScan) {
-    const raw = readFileSync(idxFile.absPath, "utf-8");
+    const idxKey = snapshotFileKey(idxFile.absPath);
+    let raw = indexRawCache.get(idxKey);
+    if (raw === undefined) {
+      raw = fs.readFileSync(idxFile.absPath, "utf-8");
+      indexRawCache.set(idxKey, raw);
+    }
     const lines = raw.split(/\r?\n/);
     const { refs } = parseMemoryMd(lines.join("\n"));
     let fileChanged = false;
 
     for (const ref of refs) {
-      const resolvedTopic = resolveRefPath(ref.path, dirname(idxFile.absPath), dirname(dirname(idxFile.absPath)))
-        ?? resolveRefPath(ref.path, storeDir, parentDir);
+      const resolvedTopic =
+        resolveRefPathInStore(
+          ref.path,
+          canonicalStoreRoot,
+          dirname(idxFile.absPath),
+          dirname(dirname(idxFile.absPath)),
+        ) ?? resolveRefPathInStore(ref.path, canonicalStoreRoot, storeDir, parentDir);
       if (!resolvedTopic || !existsSync(resolvedTopic)) continue;
 
-      let topicContent: string;
-      try {
-        topicContent = readFileSync(resolvedTopic, "utf-8");
-      } catch {
-        continue;
-      }
+      const loaded = getOrLoadParsedFile(resolvedTopic, ref.path, fileCache);
+      if (!loaded) continue;
 
       // Skip sub-index bullets themselves in MEMORY.md
-      if (detectSubindex(ref.path, topicContent).isSubindex) continue;
+      if (loaded.isSubindex) continue;
 
-      const { frontmatter } = parseFrontmatter(topicContent);
-      const fmDesc = frontmatter?.description?.trim();
+      const fmDesc = loaded.parsed.frontmatter?.description?.trim();
       if (!fmDesc) continue;
 
       const clipped = clipSummary(fmDesc, idxFile.clipLen);
@@ -204,36 +285,84 @@ export function syncSummaries(
 
     if (fix && fileChanged) {
       const joined = lines.join("\n");
-      writeAtomic(idxFile.absPath, joined.endsWith("\n") ? joined : joined + "\n");
+      writeAtomicInStore(
+        idxFile.absPath,
+        joined.endsWith("\n") ? joined : joined + "\n",
+        storeDir,
+      );
     }
   }
 
-  return {
+  // Build reusable non-subindex topic snapshots for downstream analyzeMemoryMd
+  const topicSnapshots: Record<string, MemoryFileSnapshot> = {};
+  for (const [key, entry] of fileCache) {
+    if (entry.isSubindex) continue;
+    topicSnapshots[key] = {
+      resolvedPath: entry.resolvedPath,
+      content: entry.content,
+      frontmatter: entry.parsed.frontmatter,
+      metadata: entry.parsed.metadata,
+      isSubindex: false,
+      defaultPriority: entry.defaultPriority,
+      explicitId: entry.parsed.explicitId,
+      explicitPriority: entry.parsed.explicitPriority,
+      tokensEst: estimateTokens(entry.content),
+    };
+  }
+
+  const result: SyncSummariesResult = {
     memoryMd: absMemoryMd,
     fixed: fix && changes.length > 0,
     changes,
   };
+  Object.defineProperty(result, "topicSnapshots", {
+    value: topicSnapshots,
+    enumerable: false,
+    configurable: true,
+    writable: true,
+  });
+  return result;
 }
 
 /**
  * Resolve an index target shorthand (`"main"`, `"MEMORY.md"`, `"cards"`, `"index-cards.md"`, etc.)
- * to an absolute file path inside `storeDir`.
+ * to an absolute file path strictly contained inside `storeDir`.
  */
 export function resolveTargetIndexFile(storeDir: string, targetIndex: string): string {
   const trimmed = targetIndex.trim();
   if (!trimmed) {
     throw new Error("Target index name cannot be empty");
   }
+  if (trimmed.includes("\0")) {
+    throw new Error(`Invalid target index path (null byte): ${targetIndex}`);
+  }
+  if (
+    trimmed.startsWith("/") ||
+    trimmed.startsWith("\\") ||
+    /^[a-zA-Z]:[\\/]/.test(trimmed) ||
+    trimmed === ".." ||
+    /(?:^|[\\/])\.\.(?:$|[\\/])/.test(trimmed)
+  ) {
+    throw new Error(`Target index escapes memory store root: ${targetIndex}`);
+  }
+
+  const canonicalRoot = resolveCanonicalStorePath(storeDir);
+  let candidate: string;
   if (trimmed === "main" || trimmed.toLowerCase() === "memory.md") {
-    return join(storeDir, "MEMORY.md");
+    candidate = join(storeDir, "MEMORY.md");
+  } else if (existsSync(resolve(storeDir, trimmed))) {
+    candidate = resolve(storeDir, trimmed);
+  } else if (trimmed.endsWith(".md")) {
+    candidate = join(storeDir, trimmed);
+  } else {
+    candidate = join(storeDir, `index-${trimmed}.md`);
   }
-  if (existsSync(resolve(storeDir, trimmed))) {
-    return resolve(storeDir, trimmed);
+
+  if (!isCanonicalInsideStoreRoot(candidate, canonicalRoot)) {
+    throw new Error(
+      `Target index resolves outside memory store root (${canonicalRoot}): ${targetIndex}`,
+    );
   }
-  if (trimmed.endsWith(".md")) {
-    return join(storeDir, trimmed);
-  }
-  const candidate = join(storeDir, `index-${trimmed}.md`);
   return candidate;
 }
 
@@ -257,35 +386,54 @@ export function placeOrMoveEntry(opts: {
   action?: "place" | "move";
 }): PlaceMoveResult {
   const storeDir = resolve(opts.storeDir);
+  const canonicalStoreRoot = resolveCanonicalStorePath(storeDir);
   const memoryMd = join(storeDir, "MEMORY.md");
   if (!existsSync(memoryMd)) {
     throw new Error(`MEMORY.md not found in store: ${memoryMd}`);
   }
+  assertContainedWriteTarget(memoryMd, storeDir);
 
   const rawFile = opts.topicFile.trim();
   if (!rawFile) {
     throw new Error("Topic file name is required");
   }
-  const fileName = rawFile.endsWith(".md") ? basename(rawFile) : `${basename(rawFile)}.md`;
-  const topicAbs = join(storeDir, fileName);
+  if (rawFile.includes("\0") || rawFile === ".." || /(?:^|[\\/])\.\.(?:$|[\\/])/.test(rawFile)) {
+    throw new Error(`Invalid topic file path outside store: ${opts.topicFile}`);
+  }
+  const withExt = rawFile.endsWith(".md") ? rawFile : `${rawFile}.md`;
+  const topicAbs = resolve(storeDir, withExt);
+  if (!isCanonicalInsideStoreRoot(topicAbs, canonicalStoreRoot)) {
+    throw new Error(`Topic file resolves outside store root: ${opts.topicFile}`);
+  }
   if (!existsSync(topicAbs)) {
     throw new Error(`Topic file not found in store: ${topicAbs}`);
   }
+  const fileName = basename(topicAbs);
 
   const targetAbs = resolveTargetIndexFile(storeDir, opts.targetIndex);
   if (!existsSync(targetAbs)) {
     throw new Error(`Target index file not found: ${targetAbs}`);
   }
+  assertContainedWriteTarget(targetAbs, storeDir);
 
   // Read topic file frontmatter for title + description
-  const topicContent = readFileSync(topicAbs, "utf-8");
-  const { frontmatter } = parseFrontmatter(topicContent);
+  const topicContent = fs.readFileSync(topicAbs, "utf-8");
+  const { frontmatter } = frontmatterHooks.parseFrontmatter(topicContent);
   let title = frontmatter?.name?.trim() || fileName.replace(/\.md$/i, "").replace(/-/g, " ");
   const descText = frontmatter?.description?.trim() || "";
 
   // Gather all index files in the store (MEMORY.md + linked sub-indexes + targetAbs)
   const indexPaths = new Set<string>([memoryMd, targetAbs]);
-  for (const sub of discoverLinkedSubindexes(memoryMd, storeDir, dirname(storeDir))) {
+  const fileCache = new Map<string, ParsedFileCacheEntry>();
+  const indexRawCache = new Map<string, string>();
+  for (const sub of discoverLinkedSubindexes(
+    memoryMd,
+    storeDir,
+    dirname(storeDir),
+    canonicalStoreRoot,
+    fileCache,
+    indexRawCache,
+  )) {
     indexPaths.add(sub.absPath);
   }
 
@@ -294,7 +442,8 @@ export function placeOrMoveEntry(opts: {
   // Remove existing bullet for `fileName` from all index files (preserving its title if present)
   for (const idxPath of indexPaths) {
     if (!existsSync(idxPath)) continue;
-    const content = readFileSync(idxPath, "utf-8");
+    assertContainedWriteTarget(idxPath, storeDir);
+    const content = fs.readFileSync(idxPath, "utf-8");
     const lines = content.split(/\r?\n/);
     const { refs } = parseMemoryMd(lines.join("\n"));
     const matchingLines = new Set<number>();
@@ -311,7 +460,7 @@ export function placeOrMoveEntry(opts: {
     if (matchingLines.size > 0) {
       const filtered = lines.filter((_, idx) => !matchingLines.has(idx));
       const joined = filtered.join("\n");
-      writeAtomic(idxPath, joined.endsWith("\n") ? joined : joined + "\n");
+      writeAtomicInStore(idxPath, joined.endsWith("\n") ? joined : joined + "\n", storeDir);
       removedFrom.push(basename(idxPath));
     }
   }
@@ -322,10 +471,10 @@ export function placeOrMoveEntry(opts: {
   const clippedDesc = descText ? clipSummary(descText, clipLen) : `Memory: ${title}`;
   const bullet = `- [${title}](${fileName}) — ${clippedDesc}`;
 
-  const targetContent = readFileSync(targetAbs, "utf-8");
+  const targetContent = fs.readFileSync(targetAbs, "utf-8");
   const trimmedTarget = targetContent.trimEnd();
   const updatedTarget = trimmedTarget ? `${trimmedTarget}\n${bullet}\n` : `${bullet}\n`;
-  writeAtomic(targetAbs, updatedTarget);
+  writeAtomicInStore(targetAbs, updatedTarget, storeDir);
 
   return {
     action: opts.action ?? "place",

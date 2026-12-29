@@ -10,12 +10,16 @@
  * but references use project-root-relative paths like "memory/foo.md").
  */
 
-import fs, { existsSync, readdirSync, statSync } from "node:fs";
+import fs, { existsSync, lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { join, dirname, relative, extname, basename, resolve } from "node:path";
 import { estimateTokens, parseFrontmatter } from "@mcptoolshop/ai-loadout";
 import type { Priority } from "@mcptoolshop/ai-loadout";
 import { parseMemoryMd } from "./parser.js";
-import { resolveRefPath } from "./paths.js";
+import {
+  isCanonicalInsideStoreRoot,
+  resolveCanonicalStorePath,
+  resolveRefPathInStore,
+} from "./paths.js";
 import type {
   MemoryAnalysis,
   MemoryFileSnapshot,
@@ -92,12 +96,25 @@ export function detectSubindex(
   return classifySubindexFromMetadata(refPath, metadata);
 }
 
+export interface AnalyzeMemoryOptions {
+  /**
+   * Optional pre-parsed non-subindex topic snapshots (e.g. from `syncSummaries`)
+   * keyed by `snapshotFileKey(resolvedPath)` so refresh avoids re-reading and
+   * re-parsing unchanged topic files. Index and sub-index files are always read
+   * fresh from disk.
+   */
+  preloadedTopics?: Record<string, MemoryFileSnapshot>;
+}
+
 /**
  * Analyze a MEMORY.md file and its referenced topic files (including sub-indexes).
  * Captures a shared in-memory snapshot of MEMORY.md and every resolved topic file so
  * downstream `generateIndex` and `validateMemory` avoid re-reading or re-parsing files.
  */
-export function analyzeMemoryMd(filePath: string): MemoryAnalysis {
+export function analyzeMemoryMd(
+  filePath: string,
+  opts?: AnalyzeMemoryOptions,
+): MemoryAnalysis {
   let content: string;
   try {
     content = fs.readFileSync(filePath, "utf-8");
@@ -108,6 +125,8 @@ export function analyzeMemoryMd(filePath: string): MemoryAnalysis {
 
   const fileDir = dirname(resolve(filePath));
   const parentDir = dirname(fileDir);
+  const canonicalStoreRoot = resolveCanonicalStorePath(fileDir);
+  const preloadedTopics = opts?.preloadedTopics;
   const { sections, refs: topRefs } = parseMemoryMd(content);
   const parsedMemory = frontmatterHooks.parseFrontmatter(content);
   const hasNamedSubindex = topRefs.some((ref) =>
@@ -182,8 +201,8 @@ export function analyzeMemoryMd(filePath: string): MemoryAnalysis {
       referencedBasenames.add(basename(ref.path));
 
       const resolved =
-        resolveRefPath(ref.path, currentDir, currentParentDir) ??
-        (inSubindex ? resolveRefPath(ref.path, fileDir, parentDir) : null);
+        resolveRefPathInStore(ref.path, canonicalStoreRoot, currentDir, currentParentDir) ??
+        (inSubindex ? resolveRefPathInStore(ref.path, canonicalStoreRoot, fileDir, parentDir) : null);
 
       if (!resolved) {
         expandedRefs.push(effectiveRef);
@@ -197,6 +216,14 @@ export function analyzeMemoryMd(filePath: string): MemoryAnalysis {
 
       const fileKey = snapshotFileKey(resolved);
       let fileSnap = snapshotFiles[fileKey];
+      if (!fileSnap && preloadedTopics) {
+        const preloaded = preloadedTopics[fileKey];
+        // Never reuse preloaded index/sub-index files (syncSummaries may have rewritten them)
+        if (preloaded && !preloaded.isSubindex && !/^index-.+\.md$/i.test(basename(ref.path))) {
+          fileSnap = preloaded;
+          snapshotFiles[fileKey] = fileSnap;
+        }
+      }
       if (!fileSnap) {
         let refContent: string;
         try {
@@ -288,22 +315,45 @@ export function analyzeMemoryMd(filePath: string): MemoryAnalysis {
 
   const orphanFiles: string[] = [];
 
-  // Scan MEMORY.md's own directory for unreferenced .md files
+  // Scan MEMORY.md's own directory for unreferenced .md files, enforcing
+  // canonical store-root containment and tracking visited canonical directories
+  // so external symlinks are skipped and circular directory symlinks terminate.
+  const visitedDirs = new Set<string>([
+    process.platform === "win32" ? canonicalStoreRoot.toLowerCase() : canonicalStoreRoot,
+  ]);
   if (existsSync(fileDir)) {
     try {
       for (const entry of readdirSync(fileDir)) {
         const fullPath = join(fileDir, entry);
         try {
+          const lstat = lstatSync(fullPath);
+          if (lstat.isSymbolicLink() && !isCanonicalInsideStoreRoot(fullPath, canonicalStoreRoot)) {
+            continue;
+          }
           const stat = statSync(fullPath);
           if (stat.isFile() && extname(entry) === ".md" && entry !== "MEMORY.md") {
+            if (!isCanonicalInsideStoreRoot(fullPath, canonicalStoreRoot)) continue;
             if (!referencedBasenames.has(entry)) {
               orphanFiles.push(entry);
               diagnostics.push(orphanDiagnostic(entry));
             }
           }
-          // Also scan subdirectories
+          // Also scan subdirectories (with cycle + containment guards)
           if (stat.isDirectory()) {
-            scanDir(fullPath, fileDir, referencedBasenames, orphanFiles, diagnostics);
+            const realDir = resolveCanonicalStorePath(realpathSync(fullPath));
+            if (!isCanonicalInsideStoreRoot(realDir, canonicalStoreRoot)) continue;
+            const dirKey = process.platform === "win32" ? realDir.toLowerCase() : realDir;
+            if (visitedDirs.has(dirKey)) continue;
+            visitedDirs.add(dirKey);
+            scanDir(
+              fullPath,
+              fileDir,
+              canonicalStoreRoot,
+              visitedDirs,
+              referencedBasenames,
+              orphanFiles,
+              diagnostics,
+            );
           }
         } catch {
           // Skip entries we can't stat (permission denied, broken symlinks)
@@ -361,11 +411,14 @@ function orphanDiagnostic(path: string): Diagnostic {
 }
 
 /**
- * Recursively scan a directory for .md files not in the referenced set.
+ * Recursively scan a directory for .md files not in the referenced set,
+ * skipping symlinks escaping `canonicalStoreRoot` and circular directory links.
  */
 function scanDir(
   dir: string,
   baseDir: string,
+  canonicalStoreRoot: string,
+  visitedDirs: Set<string>,
   referenced: Set<string>,
   orphans: string[],
   diagnostics: Diagnostic[],
@@ -380,11 +433,29 @@ function scanDir(
   for (const entry of entries) {
     const fullPath = join(dir, entry);
     try {
+      const lstat = lstatSync(fullPath);
+      if (lstat.isSymbolicLink() && !isCanonicalInsideStoreRoot(fullPath, canonicalStoreRoot)) {
+        continue;
+      }
       const stat = statSync(fullPath);
 
       if (stat.isDirectory()) {
-        scanDir(fullPath, baseDir, referenced, orphans, diagnostics);
+        const realDir = resolveCanonicalStorePath(realpathSync(fullPath));
+        if (!isCanonicalInsideStoreRoot(realDir, canonicalStoreRoot)) continue;
+        const dirKey = process.platform === "win32" ? realDir.toLowerCase() : realDir;
+        if (visitedDirs.has(dirKey)) continue;
+        visitedDirs.add(dirKey);
+        scanDir(
+          fullPath,
+          baseDir,
+          canonicalStoreRoot,
+          visitedDirs,
+          referenced,
+          orphans,
+          diagnostics,
+        );
       } else if (extname(entry) === ".md") {
+        if (!isCanonicalInsideStoreRoot(fullPath, canonicalStoreRoot)) continue;
         const relPath = relative(baseDir, fullPath).replace(/\\/g, "/");
         if (!referenced.has(relPath) && !referenced.has(basename(relPath))) {
           orphans.push(relPath);

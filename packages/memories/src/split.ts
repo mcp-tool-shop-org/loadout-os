@@ -16,7 +16,6 @@ import {
   existsSync,
   mkdtempSync,
   readFileSync,
-  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -26,7 +25,12 @@ import type { LoadoutEntry, Priority } from "@mcptoolshop/ai-loadout";
 import { analyzeMemoryMd, detectSubindex } from "./analyze.js";
 import { generateIndex, hasExplicitPriority } from "./index-gen.js";
 import { parseMemoryMd } from "./parser.js";
-import { resolveRefPath } from "./paths.js";
+import {
+  assertContainedWriteTarget,
+  resolveCanonicalStorePath,
+  resolveRefPathInStore,
+  writeAtomicInStore,
+} from "./paths.js";
 import type { IdSource, MemoryRef } from "./types.js";
 
 const VALID_PRIORITIES = new Set<string>(["core", "domain", "manual"]);
@@ -139,8 +143,29 @@ function toPriorityArray(val: unknown): Priority[] | undefined {
  * into an `index-*.md` filename.
  */
 export function normalizeSubindexFilename(raw: string): string {
-  const clean = basename(raw.trim());
-  if (!clean) {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    throw new SplitError(
+      "INVALID_SPLIT_RULES",
+      "Sub-index target filename cannot be empty",
+      "Specify a subindex name such as \"index-feedback.md\" or \"feedback\"",
+    );
+  }
+  if (
+    trimmed.includes("\0") ||
+    trimmed.includes("/") ||
+    trimmed.includes("\\") ||
+    trimmed === ".." ||
+    trimmed.includes("..")
+  ) {
+    throw new SplitError(
+      "INVALID_SPLIT_RULES",
+      `Sub-index target filename must be a plain filename without path separators or traversal: "${raw}"`,
+      "Specify a subindex filename such as \"index-feedback.md\" or \"feedback\"",
+    );
+  }
+  const clean = basename(trimmed);
+  if (!clean || clean === "." || clean === "..") {
     throw new SplitError(
       "INVALID_SPLIT_RULES",
       "Sub-index target filename cannot be empty",
@@ -402,67 +427,177 @@ export function loadSplitRulesFile(rulesFilePath: string): SplitRulesConfig {
   return parseSplitRules(parsed);
 }
 
+const MAX_GLOB_LENGTH = 256;
+const MAX_GLOB_WILDCARDS = 16;
+const MAX_REGEX_LENGTH = 256;
+
+/**
+ * Reject regex patterns likely to exhibit catastrophic backtracking (nested
+ * quantifiers such as `(a+)+`, `(.*)*`, `(\w+)+`, or overlapping quantified
+ * alternations inside repeated groups) and enforce a length ceiling.
+ */
+function compileSafeRegex(pattern: string): RegExp {
+  if (pattern.length > MAX_REGEX_LENGTH) {
+    throw new SplitError(
+      "INVALID_SPLIT_RULES",
+      `Split rule regex pattern exceeds maximum length (${MAX_REGEX_LENGTH} chars)`,
+      "Shorten the regex pattern or use prefixes/globs instead",
+    );
+  }
+  // Linear structural scan: track whether each open group `(` contains an inner
+  // quantifier (`+`, `*`, `{m,n}`) or alternation (`|`), and reject if the
+  // closing `)` is immediately followed by a repeating quantifier (`+`, `*`, `{`).
+  const groupHasQuantOrAlt: boolean[] = [];
+  let inCharClass = false;
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i]!;
+    if (ch === "\\") {
+      i++;
+      continue;
+    }
+    if (inCharClass) {
+      if (ch === "]") inCharClass = false;
+      continue;
+    }
+    if (ch === "[") {
+      inCharClass = true;
+      continue;
+    }
+    if (ch === "(") {
+      groupHasQuantOrAlt.push(false);
+      continue;
+    }
+    if (ch === ")") {
+      const hadInner = groupHasQuantOrAlt.pop() ?? false;
+      const next = pattern[i + 1];
+      const hasOuterRepeat = next === "+" || next === "*" || next === "{";
+      if (hadInner && hasOuterRepeat) {
+        throw new SplitError(
+          "INVALID_SPLIT_RULES",
+          `Unsafe split rule regex pattern rejected (nested quantifier): ${pattern}`,
+          "Avoid nested quantifiers like (a+)+ or (a|b)+ in split rule patterns",
+        );
+      }
+      if (hasOuterRepeat && groupHasQuantOrAlt.length > 0) {
+        groupHasQuantOrAlt[groupHasQuantOrAlt.length - 1] = true;
+      }
+      continue;
+    }
+    if ((ch === "+" || ch === "*" || ch === "{" || ch === "|") && groupHasQuantOrAlt.length > 0) {
+      groupHasQuantOrAlt[groupHasQuantOrAlt.length - 1] = true;
+    }
+  }
+
+  try {
+    return new RegExp(pattern, "i");
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new SplitError(
+      "INVALID_SPLIT_RULES",
+      `Invalid split rule regex pattern "${pattern}": ${msg}`,
+      "Provide a valid JavaScript regular expression",
+    );
+  }
+}
+
 function globToRegExp(glob: string): RegExp {
-  const escaped = glob
+  if (glob.length > MAX_GLOB_LENGTH) {
+    throw new SplitError(
+      "INVALID_SPLIT_RULES",
+      `Split rule glob exceeds maximum length (${MAX_GLOB_LENGTH} chars)`,
+      "Use a shorter glob pattern",
+    );
+  }
+  const collapsed = glob.replace(/\*+/g, "*");
+  let wildcardCount = 0;
+  for (let i = 0; i < collapsed.length; i++) {
+    if (collapsed[i] === "*") wildcardCount++;
+  }
+  if (wildcardCount > MAX_GLOB_WILDCARDS) {
+    throw new SplitError(
+      "INVALID_SPLIT_RULES",
+      `Split rule glob exceeds maximum wildcard count (${MAX_GLOB_WILDCARDS})`,
+      "Simplify the glob pattern to use fewer '*' wildcards",
+    );
+  }
+  const escaped = collapsed
     .replace(/[.+^${}()|[\]\\]/g, "\\$&")
     .replace(/\*/g, ".*")
     .replace(/\?/g, ".");
   return new RegExp(`^${escaped}$`, "i");
 }
 
-function matchesCriterion(
-  matcher: SplitMatcher,
+interface CompiledMatcher {
+  raw: SplitMatcher;
+  patternRe?: RegExp;
+  globRes?: RegExp[];
+  idSet?: Set<string>;
+  fileSet?: Set<string>;
+  sectionTargets?: string[];
+  prefixesLower?: string[];
+  keywordsLower?: string[];
+}
+
+function compileMatcher(matcher: SplitMatcher): CompiledMatcher {
+  return {
+    raw: matcher,
+    patternRe: matcher.pattern ? compileSafeRegex(matcher.pattern) : undefined,
+    globRes: matcher.globs?.length ? matcher.globs.map((g) => globToRegExp(g)) : undefined,
+    idSet: matcher.ids?.length ? new Set(matcher.ids.map((i) => i.toLowerCase())) : undefined,
+    fileSet: matcher.files?.length
+      ? new Set(matcher.files.map((f) => f.replace(/\\/g, "/").toLowerCase()))
+      : undefined,
+    sectionTargets: matcher.sections?.length
+      ? matcher.sections.map((s) => s.trim().toLowerCase())
+      : undefined,
+    prefixesLower: matcher.prefixes?.length
+      ? matcher.prefixes.map((p) => p.toLowerCase())
+      : undefined,
+    keywordsLower: matcher.keywords?.length
+      ? matcher.keywords.map((k) => k.toLowerCase())
+      : undefined,
+  };
+}
+
+function matchesCompiledCriterion(
+  compiled: CompiledMatcher,
   ctx: {
     ref: MemoryRef;
     sectionHeading: string;
     entry?: LoadoutEntry;
   },
 ): boolean {
+  const matcher = compiled.raw;
   const fileBase = basename(ctx.ref.path);
   const fileStem = fileBase.replace(/\.md$/i, "");
   const normPath = ctx.ref.path.replace(/\\/g, "/");
   const entryId = ctx.entry?.id ?? fileStem;
 
-  let hasAnyCriterion = false;
-
   if (matcher.catchAll) {
     return true;
   }
 
-  if (matcher.sections && matcher.sections.length > 0) {
-    hasAnyCriterion = true;
+  if (compiled.sectionTargets) {
     const h = ctx.sectionHeading.trim().toLowerCase();
-    if (
-      matcher.sections.some((s) => {
-        const target = s.trim().toLowerCase();
-        return h === target || h.includes(target);
-      })
-    ) {
+    if (compiled.sectionTargets.some((target) => h === target || h.includes(target))) {
       return true;
     }
   }
 
-  if (matcher.prefixes && matcher.prefixes.length > 0) {
-    hasAnyCriterion = true;
+  if (compiled.prefixesLower) {
     const candidates = [
       fileBase.toLowerCase(),
       fileStem.toLowerCase(),
       normPath.toLowerCase(),
       entryId.toLowerCase(),
     ];
-    if (
-      matcher.prefixes.some((p) => {
-        const pref = p.toLowerCase();
-        return candidates.some((c) => c.startsWith(pref));
-      })
-    ) {
+    if (compiled.prefixesLower.some((pref) => candidates.some((c) => c.startsWith(pref)))) {
       return true;
     }
   }
 
-  if (matcher.pattern) {
-    hasAnyCriterion = true;
-    const re = new RegExp(matcher.pattern, "i");
+  if (compiled.patternRe) {
+    const re = compiled.patternRe;
     if (
       re.test(normPath) ||
       re.test(fileBase) ||
@@ -473,65 +608,49 @@ function matchesCriterion(
     }
   }
 
-  if (matcher.globs && matcher.globs.length > 0) {
-    hasAnyCriterion = true;
+  if (compiled.globRes) {
     if (
-      matcher.globs.some((g) => {
-        const re = globToRegExp(g);
-        return re.test(normPath) || re.test(fileBase) || re.test(entryId);
-      })
+      compiled.globRes.some(
+        (re) => re.test(normPath) || re.test(fileBase) || re.test(entryId),
+      )
     ) {
       return true;
     }
   }
 
-  if (matcher.ids && matcher.ids.length > 0) {
-    hasAnyCriterion = true;
-    const idSet = new Set(matcher.ids.map((i) => i.toLowerCase()));
-    if (idSet.has(entryId.toLowerCase()) || idSet.has(fileStem.toLowerCase())) {
+  if (compiled.idSet) {
+    if (compiled.idSet.has(entryId.toLowerCase()) || compiled.idSet.has(fileStem.toLowerCase())) {
       return true;
     }
   }
 
-  if (matcher.files && matcher.files.length > 0) {
-    hasAnyCriterion = true;
-    const fSet = new Set(
-      matcher.files.map((f) => f.replace(/\\/g, "/").toLowerCase()),
-    );
+  if (compiled.fileSet) {
     if (
-      fSet.has(normPath.toLowerCase()) ||
-      fSet.has(fileBase.toLowerCase()) ||
-      fSet.has(fileStem.toLowerCase())
+      compiled.fileSet.has(normPath.toLowerCase()) ||
+      compiled.fileSet.has(fileBase.toLowerCase()) ||
+      compiled.fileSet.has(fileStem.toLowerCase())
     ) {
       return true;
     }
   }
 
-  if (matcher.keywords && matcher.keywords.length > 0) {
-    hasAnyCriterion = true;
+  if (compiled.keywordsLower) {
     const entryKw = new Set(
       (ctx.entry?.keywords ?? []).map((k: string) => k.toLowerCase()),
     );
-    if (matcher.keywords.some((k) => entryKw.has(k.toLowerCase()))) {
+    if (compiled.keywordsLower.some((k) => entryKw.has(k))) {
       return true;
     }
   }
 
   if (matcher.priorities && matcher.priorities.length > 0) {
-    hasAnyCriterion = true;
     const p = ctx.entry?.priority ?? "domain";
     if (matcher.priorities.includes(p)) {
       return true;
     }
   }
 
-  return hasAnyCriterion ? false : false;
-}
-
-function writeAtomic(filePath: string, content: string): void {
-  const tmpPath = `${filePath}.tmp-${process.pid}`;
-  writeFileSync(tmpPath, content, "utf-8");
-  renameSync(tmpPath, filePath);
+  return false;
 }
 
 /**
@@ -552,7 +671,7 @@ export function splitMemoryStore(
     );
   }
 
-  const rulesConfig =
+  const rawRulesConfig =
     rulesInput &&
     typeof rulesInput === "object" &&
     "rules" in (rulesInput as Record<string, unknown>) &&
@@ -563,9 +682,31 @@ export function splitMemoryStore(
       ? (rulesInput as SplitRulesConfig)
       : parseSplitRules(rulesInput);
 
+  // Security (c38f59df): Always normalize and validate rule.subindex even for
+  // pre-shaped SplitRulesConfig inputs, and pre-compile matchers once up front.
+  const rulesConfig: SplitRulesConfig = {
+    ...rawRulesConfig,
+    rules: rawRulesConfig.rules.map((r) => ({
+      ...r,
+      subindex: r.drop ? r.subindex : normalizeSubindexFilename(r.subindex),
+    })),
+  };
+  const compiledKeepInRoot = rulesConfig.keepInRoot
+    ? compileMatcher(rulesConfig.keepInRoot)
+    : null;
+  const compiledRules = rulesConfig.rules.map((rule) => ({
+    rule,
+    compiled: compileMatcher(rule),
+  }));
+
   const storeDir = dirname(absMemoryMd);
   const parentDir = dirname(storeDir);
+  const canonicalStoreRoot = resolveCanonicalStorePath(storeDir);
   const dryRun = !!opts.dryRun;
+
+  if (!dryRun) {
+    assertContainedWriteTarget(absMemoryMd, storeDir);
+  }
 
   // 1. Baseline analysis + index before splitting
   const beforeMemoryMdRaw = readFileSync(absMemoryMd, "utf-8");
@@ -602,7 +743,7 @@ export function splitMemoryStore(
   // or insert duplicate links to an already-linked sub-index.
   const existingSubindexLinks = new Set<string>();
   for (const ref of topRefs) {
-    const resolved = resolveRefPath(ref.path, storeDir, parentDir);
+    const resolved = resolveRefPathInStore(ref.path, canonicalStoreRoot, storeDir, parentDir);
     if (!resolved || !existsSync(resolved)) continue;
     try {
       const refContent = readFileSync(resolved, "utf-8");
@@ -635,7 +776,7 @@ export function splitMemoryStore(
   const decisionByResolved = new Map<string, SplitRule | null>();
 
   for (const ref of topRefs) {
-    const resolved = resolveRefPath(ref.path, storeDir, parentDir);
+    const resolved = resolveRefPathInStore(ref.path, canonicalStoreRoot, storeDir, parentDir);
     if (!resolved || !existsSync(resolved)) {
       keptInRootCount++;
       continue;
@@ -666,8 +807,8 @@ export function splitMemoryStore(
       matchedRule = decisionByResolved.get(canonicalTopic)!;
     } else {
       if (
-        rulesConfig.keepInRoot &&
-        matchesCriterion(rulesConfig.keepInRoot, {
+        compiledKeepInRoot &&
+        matchesCompiledCriterion(compiledKeepInRoot, {
           ref,
           sectionHeading: secHeading,
           entry,
@@ -676,13 +817,13 @@ export function splitMemoryStore(
         matchedRule = null;
       } else {
         matchedRule =
-          rulesConfig.rules.find((r) =>
-            matchesCriterion(r, {
+          compiledRules.find(({ compiled }) =>
+            matchesCompiledCriterion(compiled, {
               ref,
               sectionHeading: secHeading,
               entry,
             }),
-          ) ?? null;
+          )?.rule ?? null;
       }
       decisionByResolved.set(canonicalTopic, matchedRule);
     }
@@ -881,12 +1022,16 @@ export function splitMemoryStore(
 
   const afterMemoryMdBytes = Buffer.byteLength(proposed.memoryMdContent, "utf-8");
 
-  // 6. Commit atomically only when not in --dry-run mode
+  // 6. Commit atomically only when not in --dry-run mode (enforcing store-root containment)
   if (!dryRun) {
-    for (const [subFile, content] of proposed.subindexContents) {
-      writeAtomic(join(storeDir, subFile), content);
+    for (const [subFile] of proposed.subindexContents) {
+      assertContainedWriteTarget(join(storeDir, subFile), storeDir);
     }
-    writeAtomic(absMemoryMd, proposed.memoryMdContent);
+    assertContainedWriteTarget(absMemoryMd, storeDir);
+    for (const [subFile, content] of proposed.subindexContents) {
+      writeAtomicInStore(join(storeDir, subFile), content, storeDir);
+    }
+    writeAtomicInStore(absMemoryMd, proposed.memoryMdContent, storeDir);
   }
 
   return {

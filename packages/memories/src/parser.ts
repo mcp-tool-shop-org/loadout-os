@@ -68,7 +68,7 @@ const INLINE_PATH_RE = /`(memory\/[^\s`]+|[^\s`]+\.md)`/;
 //     discarded, so trailing hook text like "→ verify" is never mistaken for an
 //     arrow-ref target reached through the fragment.
 const LINK_REF_RE =
-  /^[-*]\s+(?:\*\*)?(?:[^\[\]\w\s*]{1,4}\s*)?(?:\*\*)?\[((?:[^\[\]]|\[[^\[\]]*\])+)\]\(([^)#\s]+\.md)(?:#[^)\s]*)?\)(?:\*\*)?(.*)$/;
+  /^[-*]\s+(?:\*\*)?(?:[^[\]\w\s*]{1,4}\s*)?(?:\*\*)?\[((?:[^[\]]|\[[^[\]]*\])+)\]\(([^)#\s]+\.md)(?:#[^)\s]*)?\)(?:\*\*)?(.*)$/;
 
 /**
  * Is `path` a genuine relative topic ref (not a prose path-citation)?
@@ -84,10 +84,12 @@ const LINK_REF_RE =
  */
 function isRelativeTopicPath(path: string): boolean {
   if (!path) return false;
+  if (path.includes("\0")) return false; // null byte
   if (path.includes("*")) return false; // glob
   if (path.startsWith("/")) return false; // posix-absolute
   if (/^[a-zA-Z]:[\\/]/.test(path)) return false; // drive-letter absolute
   if (/^\\\\/.test(path)) return false; // UNC
+  if (path === ".." || /(?:^|[\\/])\.\.(?:$|[\\/])/.test(path)) return false; // parent traversal
   return true;
 }
 
@@ -207,8 +209,10 @@ function parseRefLine(line: string, lineNum: number): MemoryRef | null {
   // Try arrow pattern (handles lines with no leading link, or with a backticked arrow target)
   if (arrowMatch) {
     const [, nameDesc, path] = arrowMatch;
-    const { name, description } = splitNameDesc(nameDesc);
-    return { name, description, path, line: lineNum };
+    if (isRelativeTopicPath(path)) {
+      const { name, description } = splitNameDesc(nameDesc);
+      return { name, description, path, line: lineNum };
+    }
   }
 
   // Try inline path pattern (backtick path anywhere in line).

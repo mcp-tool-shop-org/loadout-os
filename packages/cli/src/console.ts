@@ -9,6 +9,13 @@
  * silently create named "--lazy".
  */
 
+import {
+  hasFlag as kernelHasFlag,
+  getFlagValue,
+  diagnoseFlagValue,
+  parsePositionalArgs,
+} from "@mcptoolshop/ai-loadout";
+
 // ── Colours ────────────────────────────────────────────────────
 export const BOLD = "\x1b[1m";
 export const GREEN = "\x1b[32m";
@@ -62,7 +69,7 @@ export function fail(
 
 // ── Flag parsing ──────────────────────────────────────────────
 export function hasFlag(args: string[], flag: string): boolean {
-  return args.includes(`--${flag}`);
+  return kernelHasFlag(args, flag);
 }
 
 /**
@@ -74,22 +81,17 @@ export function hasFlag(args: string[], flag: string): boolean {
  * here so every loadout-os subcommand inherits it.
  */
 export function flagValue(args: string[], flag: string): string | undefined {
-  // `--flag=value` form
-  const eqPrefix = `--${flag}=`;
-  for (const a of args) {
-    if (a.startsWith(eqPrefix)) return a.slice(eqPrefix.length);
-  }
+  const val = getFlagValue(args, flag);
+  if (val !== undefined) return val;
   const idx = args.indexOf(`--${flag}`);
   if (idx === -1) return undefined;
-  const next = args[idx + 1];
-  if (next === undefined || next.startsWith("--")) {
-    fail(
-      "MISSING_FLAG_VALUE",
-      `--${flag} was given without a value${next ? ` (the next token "${next}" is a flag, not a value)` : ""}.`,
-      `Provide a value, e.g. '--${flag} <path>' or '--${flag}=<path>'.`,
-    );
-  }
-  return next;
+  const diag = diagnoseFlagValue(args, flag);
+  const next = diag === "swallowed" ? args[idx + 1] : undefined;
+  fail(
+    "MISSING_FLAG_VALUE",
+    `--${flag} was given without a value${next ? ` (the next token "${next}" is a flag, not a value)` : ""}.`,
+    `Provide a value, e.g. '--${flag} <path>' or '--${flag}=<path>'.`,
+  );
 }
 
 /**
@@ -103,5 +105,5 @@ export function flagValue(args: string[], flag: string): string | undefined {
  * `--out=path` forms independently.
  */
 export function positionalArgs(args: string[]): string[] {
-  return args.filter((a) => !a.startsWith("--"));
+  return parsePositionalArgs(args);
 }

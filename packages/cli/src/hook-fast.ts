@@ -1,12 +1,13 @@
 /**
  * Lightweight, zero-heavy-dependency helpers for `loadout-os hook` fast paths:
- *   - `hook post-write` outside-store early exit (never imports `refresh.ts` / `claude-memories`)
+ *   - `hook post-write` outside-store early exit & hashed backup recovery (never imports `refresh.ts` / `claude-memories`)
  *   - `hook session-start --user-prompt-submit` metadata-only staleness check (never imports `refresh.ts`
  *     and never reads full board bodies)
- *   - Canonical `realpathSync` containment checks and hard board cap clamping (94dbd2de)
+ *   - Canonical `realpathSync` containment checks, hard board cap clamping (94dbd2de),
+ *     and bounded sanitized warning emission (66191cc3)
  */
 
-import fs, { existsSync, realpathSync, statSync } from "node:fs";
+import fs, { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 
@@ -15,6 +16,11 @@ import { findProjectIndex, type LoadoutIndex } from "@mcptoolshop/ai-loadout";
 export const DEFAULT_BOARD_MAX_LINES = 60;
 export const DEFAULT_BOARD_MAX_BYTES = 6_000;
 export const DEFAULT_PRECOMPACT_STALE_MIN = 60;
+
+export const MAX_WARNING_FIELD_CHARS = 120;
+export const MAX_WARNING_LINE_CHARS = 240;
+export const MAX_WARNINGS = 20;
+export const MAX_WARNING_BYTES = 4_096;
 
 export interface SessionStartOptions {
   /** Explicit project root containing `.claude/loadout/index.json`. */
@@ -98,6 +104,102 @@ export function readHookStdin(): string {
   }
 }
 
+// ── Sanitized & Bounded Warning Helpers (66191cc3) ────────────
+
+// ANSI CSI (`\x1b[...`) and OSC (`\x1b]...`) escape sequence matchers
+const ANSI_OSC_RE = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g;
+const ANSI_CSI_RE = /\x1b\[[0-?]*[ -/]*[@-~]/g;
+const CONTROL_CHARS_RE = /[\r\n\x00-\x1f\x7f]+/g;
+const INJECTION_DELIM_RE = /(?:`{3,}|={3,}|-{3,})/g;
+
+/**
+ * Sanitize an untrusted field before interpolating it into a hook warning:
+ * - Converts unknown values to string safely
+ * - Strips ANSI escape sequences (CSI/OSC) and ASCII control chars / newlines
+ * - Neutralizes markdown/prompt-injection fence delimiters (` ``` `, `===`, `---`)
+ * - Collapses whitespace and clips to `maxChars`
+ */
+export function sanitizeWarningField(
+  value: unknown,
+  maxChars: number = MAX_WARNING_FIELD_CHARS,
+): string {
+  if (value === null || value === undefined) return "";
+  let text: string;
+  if (typeof value === "string") {
+    text = value;
+  } else if (typeof value === "number" || typeof value === "boolean") {
+    text = String(value);
+  } else {
+    try {
+      text = JSON.stringify(value) ?? String(value);
+    } catch {
+      text = String(value);
+    }
+  }
+
+  const cleaned = text
+    .replace(ANSI_OSC_RE, " ")
+    .replace(ANSI_CSI_RE, " ")
+    .replace(CONTROL_CHARS_RE, " ")
+    .replace(INJECTION_DELIM_RE, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (maxChars <= 0) return "";
+  if (cleaned.length <= maxChars) return cleaned;
+  return cleaned.slice(0, Math.max(1, maxChars - 1)).trimEnd() + "…";
+}
+
+export interface WarningCollector {
+  push(message: string): void;
+  finalize(): string[];
+  readonly count: number;
+}
+
+/**
+ * Bounded single-line warning collector enforcing per-line length, total count,
+ * and total UTF-8 byte budget, emitting at most one truncation summary line
+ * when excess warnings are dropped (66191cc3).
+ */
+export function createWarningCollector(opts?: {
+  maxLineChars?: number;
+  maxWarnings?: number;
+  maxBytes?: number;
+}): WarningCollector {
+  const maxLineChars = opts?.maxLineChars ?? MAX_WARNING_LINE_CHARS;
+  const maxWarnings = opts?.maxWarnings ?? MAX_WARNINGS;
+  const maxBytes = opts?.maxBytes ?? MAX_WARNING_BYTES;
+  const lines: string[] = [];
+  let totalBytes = 0;
+  let omitted = 0;
+
+  return {
+    get count() {
+      return lines.length;
+    },
+    push(message: string): void {
+      const sanitized = sanitizeWarningField(message, maxLineChars);
+      if (!sanitized) return;
+      const lineBytes = Buffer.byteLength(sanitized + "\n", "utf-8");
+      if (lines.length >= maxWarnings || totalBytes + lineBytes > maxBytes) {
+        omitted++;
+        return;
+      }
+      lines.push(sanitized);
+      totalBytes += lineBytes;
+    },
+    finalize(): string[] {
+      if (omitted > 0) {
+        return [
+          ...lines,
+          `[loadout-os] WARNING: ${omitted} additional warning(s) omitted (warning budget exceeded).`,
+        ];
+      }
+      return [...lines];
+    },
+  };
+}
+
 /**
  * Normalize a file or directory path for containment checks (F-13 / Q3-1):
  * - Strips Windows extended-length prefixes (`\\?\UNC\...` -> `\\...`, `\\?\C:\...` -> `C:\...`, `//?/C:/...` -> `C:/...`)
@@ -141,8 +243,10 @@ export function normalizeHookPath(rawPath: string, baseDir?: string): string {
 
 /**
  * Normalize a path for containment checks, folding case and separators on Windows (F-13 / Q3-1).
+ * Rejects bare filesystem root `/` (66191cc3) so an empty stripped prefix never matches all paths.
  */
 export function isPathInsideDir(filePath: string, dirPath: string, baseDir?: string): boolean {
+  if (typeof filePath !== "string" || typeof dirPath !== "string") return false;
   const normFile = normalizeHookPath(filePath, baseDir);
   const rawDir = normalizeHookPath(dirPath, baseDir);
   let dirEnd = rawDir.length;
@@ -150,6 +254,7 @@ export function isPathInsideDir(filePath: string, dirPath: string, baseDir?: str
     dirEnd--;
   }
   const normDir = rawDir.slice(0, dirEnd);
+  if (!normDir) return false;
   const cmpFile = process.platform === "win32" ? normFile.toLowerCase() : normFile;
   const cmpDir = process.platform === "win32" ? normDir.toLowerCase() : normDir;
   return cmpFile === cmpDir || cmpFile.startsWith(cmpDir + "/");
@@ -190,15 +295,20 @@ export function resolveCanonicalPath(rawPath: string, baseDir?: string): string 
 /**
  * Check whether `rawPath` (resolved against `baseDir`) is strictly contained
  * inside at least one canonical root in `allowedCanonicalRoots` — rejecting
- * absolute paths outside root, `..` traversals, `~` home paths outside root,
- * and symlinks targeting outside root (94dbd2de).
+ * non-strings, absolute paths outside root, `..` traversals, `~` home paths outside root,
+ * and symlinks targeting outside root (94dbd2de, 66191cc3).
  */
 export function isCanonicalPathInsideRoots(
-  rawPath: string,
+  rawPath: unknown,
   allowedCanonicalRoots: string[],
   baseDir?: string,
 ): boolean {
-  if (!rawPath || !rawPath.trim() || allowedCanonicalRoots.length === 0) {
+  if (
+    typeof rawPath !== "string" ||
+    !rawPath.trim() ||
+    rawPath.includes("\0") ||
+    allowedCanonicalRoots.length === 0
+  ) {
     return false;
   }
   const trimmed = rawPath.trim();
@@ -241,6 +351,192 @@ export function clampBoardLimit(
   return ceiling;
 }
 
+// ── Shared Session-Start / Pre-Compact Index Discovery Helpers (2a8ea15e, 66191cc3) ──
+
+export interface DiscoveredProjectIndex {
+  startDir: string;
+  envProjectIndex: string | undefined;
+  explicitProject: boolean;
+  indexPath: string | null;
+  indexBaseDir: string;
+  canonicalBaseDir: string;
+}
+
+export function discoverProjectIndex(opts: {
+  project?: string;
+  cwd?: string;
+}): DiscoveredProjectIndex {
+  const startDir = opts.project
+    ? resolve(opts.project)
+    : opts.cwd
+      ? resolve(opts.cwd)
+      : process.cwd();
+
+  const envProjectIndex = process.env.AI_LOADOUT_PROJECT_INDEX?.trim() || undefined;
+  const explicitProject = Boolean(opts.project || envProjectIndex);
+
+  let indexPath: string | null = null;
+  if (envProjectIndex) {
+    indexPath = resolve(envProjectIndex);
+  } else if (opts.project) {
+    indexPath = projectDestFast(opts.project);
+  } else {
+    indexPath = findProjectIndex(startDir);
+  }
+
+  // Only derive indexBaseDir from dirname^3 when auto-discovered at
+  // <project>/.claude/loadout/index.json; explicit --project or shallow
+  // AI_LOADOUT_PROJECT_INDEX overrides keep startDir so shallow paths
+  // never collapse indexBaseDir to `/` (66191cc3).
+  const indexBaseDir =
+    indexPath && !opts.project && !envProjectIndex
+      ? dirname(dirname(dirname(indexPath)))
+      : startDir;
+
+  const canonicalBaseDir = resolveCanonicalPath(indexBaseDir);
+  return {
+    startDir,
+    envProjectIndex,
+    explicitProject,
+    indexPath,
+    indexBaseDir,
+    canonicalBaseDir,
+  };
+}
+
+/**
+ * Load and validate a discovered project `index.json` with canonical symlink
+ * containment and safe error reporting (no raw JSON parse prefix byte leaks).
+ */
+export function loadContainedProjectIndex(
+  discovered: DiscoveredProjectIndex,
+  warnings: WarningCollector,
+): LoadoutIndex | null {
+  const { indexPath, explicitProject, indexBaseDir, canonicalBaseDir } = discovered;
+  if (!indexPath) return null;
+
+  const safeIndexPath = sanitizeWarningField(indexPath);
+  if (!existsSync(indexPath)) {
+    if (explicitProject) {
+      warnings.push(
+        `[loadout-os] WARNING: project index not found at ${safeIndexPath}. Run 'loadout-os refresh --project <root> --store <dir>' to build it.`,
+      );
+    }
+    return null;
+  }
+
+  // Enforce canonical containment before reading indexPath (blocks symlinks escaping
+  // the project root or, for explicit AI_LOADOUT_PROJECT_INDEX overrides, escaping
+  // the index file's own parent directory).
+  const allowedIndexRoots = [canonicalBaseDir];
+  if (explicitProject) {
+    const parentRoot = resolveCanonicalPath(dirname(indexPath));
+    if (parentRoot) {
+      allowedIndexRoots.push(parentRoot);
+    }
+  }
+  if (!isCanonicalPathInsideRoots(indexPath, allowedIndexRoots, indexBaseDir)) {
+    warnings.push(
+      `[loadout-os] WARNING: rejected project index symlink outside allowed root: ${safeIndexPath}`,
+    );
+    return null;
+  }
+
+  try {
+    const raw = fs.readFileSync(indexPath, "utf-8");
+    const parsed = JSON.parse(raw) as LoadoutIndex;
+    if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.entries)) {
+      warnings.push(
+        `[loadout-os] WARNING: project index at ${safeIndexPath} is malformed (missing entries array).`,
+      );
+      return null;
+    }
+    return parsed;
+  } catch (err) {
+    if (err instanceof SyntaxError) {
+      warnings.push(
+        `[loadout-os] WARNING: failed to parse project index at ${safeIndexPath}: invalid JSON`,
+      );
+    } else {
+      const msg = sanitizeWarningField(err instanceof Error ? err.message : String(err));
+      warnings.push(
+        `[loadout-os] WARNING: failed to read project index at ${safeIndexPath}: ${msg}`,
+      );
+    }
+    return null;
+  }
+}
+
+export interface SessionStartEntryCandidate {
+  id: string;
+  rawPath: string;
+  resolvedPath: string;
+  staleAfterMin?: number;
+  maxLines?: number;
+  maxBytes?: number;
+}
+
+/**
+ * Shared filter collecting core `metadata.loadout_inject === "session-start"`
+ * entries from a loaded index while enforcing canonical root containment and
+ * sanitizing all rejected-entry warnings (2a8ea15e, 66191cc3).
+ */
+export function collectSessionStartEntries(
+  loadedIndex: LoadoutIndex | null,
+  allowedRoots: string[],
+  indexBaseDir: string,
+  warnings: WarningCollector,
+  seenPaths: Set<string>,
+): SessionStartEntryCandidate[] {
+  const results: SessionStartEntryCandidate[] = [];
+  if (!loadedIndex || !Array.isArray(loadedIndex.entries)) {
+    return results;
+  }
+
+  for (const entry of loadedIndex.entries) {
+    if (!entry || typeof entry !== "object") continue;
+    if (entry.priority !== "core") continue;
+    if (entry.metadata?.loadout_inject !== "session-start") continue;
+
+    const safeId = sanitizeWarningField(entry.id) || "(unnamed)";
+    if (typeof entry.path !== "string" || !entry.path.trim()) {
+      warnings.push(
+        `[loadout-os] WARNING: rejected session-start entry '${safeId}' with invalid path`,
+      );
+      continue;
+    }
+
+    if (!isCanonicalPathInsideRoots(entry.path, allowedRoots, indexBaseDir)) {
+      const safePath = sanitizeWarningField(entry.path);
+      warnings.push(
+        `[loadout-os] WARNING: rejected session-start entry '${safeId}' outside project root: ${safePath}`,
+      );
+      continue;
+    }
+
+    const resolvedPath = resolve(indexBaseDir, entry.path);
+    const normKey = process.platform === "win32" ? resolvedPath.toLowerCase() : resolvedPath;
+    if (seenPaths.has(normKey)) continue;
+    seenPaths.add(normKey);
+
+    results.push({
+      id: safeId,
+      rawPath: entry.path,
+      resolvedPath,
+      staleAfterMin:
+        typeof entry.metadata?.stale_after_min === "number"
+          ? entry.metadata.stale_after_min
+          : undefined,
+      maxLines:
+        typeof entry.metadata?.max_lines === "number" ? entry.metadata.max_lines : undefined,
+      maxBytes:
+        typeof entry.metadata?.max_bytes === "number" ? entry.metadata.max_bytes : undefined,
+    });
+  }
+
+  return results;
+}
+
 /**
  * Extract `filePath` and `cwd` from a Claude Code `PostToolUse` JSON payload.
  */
@@ -279,15 +575,60 @@ export interface ResolvedPostWriteContext {
   storeDir: string | null;
   projectRoot: string;
   indexPath: string | null;
+  /** Set when `indexPath` exists with corrupt JSON and no valid backup can recover the store (b741ab02). */
+  indexError?: string;
+}
+
+/**
+ * Discover candidate backup files for a corrupt `indexPath`:
+ *   1. `${indexPath}.bak` (default backup)
+ *   2. `${basename(indexPath)}.*.bak` in `dirname(indexPath)` sorted newest mtime first
+ */
+function listIndexBackupCandidates(indexPath: string): string[] {
+  const candidates: string[] = [];
+  const defaultBak = `${indexPath}.bak`;
+  if (existsSync(defaultBak)) {
+    candidates.push(defaultBak);
+  }
+
+  const idxDir = dirname(indexPath);
+  const idxBase = basename(indexPath);
+  const prefix = `${idxBase}.`;
+  try {
+    const hashed: { path: string; mtimeMs: number }[] = [];
+    for (const name of readdirSync(idxDir)) {
+      if (name === `${idxBase}.bak`) continue;
+      if (name.startsWith(prefix) && name.endsWith(".bak")) {
+        const full = join(idxDir, name);
+        try {
+          const st = statSync(full);
+          if (st.isFile()) {
+            hashed.push({ path: full, mtimeMs: st.mtimeMs });
+          }
+        } catch {
+          // ignore unreadable backup candidate
+        }
+      }
+    }
+    hashed.sort((a, b) => b.mtimeMs - a.mtimeMs);
+    for (const h of hashed) {
+      candidates.push(h.path);
+    }
+  } catch {
+    // ignore unreadable directory
+  }
+  return candidates;
 }
 
 /**
  * Resolve whether a `PostToolUse` edit falls inside an authorized memory store
  * without importing `refresh.ts` or `@mcptoolshop/claude-memories`.
  *
- * When `--store` is NOT explicitly passed, any `storeDir` derived from
- * `index.json` (or `.bak`) `source` is validated against canonical `projectRoot`
- * via `realpathSync` (94dbd2de): external sources are rejected (`matchedStore: false`).
+ * When `--store` is NOT explicitly passed:
+ * - Any `storeDir` derived from `index.json` (or `.bak` / `.<hash>.bak`) `source`
+ *   is validated against canonical `projectRoot` via `realpathSync` (94dbd2de).
+ * - If `index.json` contains corrupt JSON and no valid backup recovers an in-project
+ *   store, sets `indexError` so callers fail closed with exit code 2 (b741ab02).
  */
 export function resolvePostWriteContext(opts: PostWriteOptions = {}): ResolvedPostWriteContext {
   const payload = opts.stdinJson ? parsePostToolUsePayload(opts.stdinJson) : {};
@@ -319,44 +660,90 @@ export function resolvePostWriteContext(opts: PostWriteOptions = {}): ResolvedPo
   let projectRoot = opts.project ? normalizeHookPath(opts.project) : startDir;
   const explicitStore = Boolean(opts.store);
   let storeDir: string | null = opts.store ? normalizeHookPath(opts.store, startDir) : null;
+  let indexError: string | undefined;
 
   if (indexPath && existsSync(indexPath)) {
     if (!opts.project && !envProjectIndex) {
       projectRoot = dirname(dirname(dirname(indexPath)));
     }
     if (!storeDir) {
-      let derivedSource: string | null = null;
+      const canonicalProjectRoot = resolveCanonicalPath(projectRoot);
+      let primaryParseFailed = false;
+      let parseReason = "invalid JSON";
+
       try {
         const raw = fs.readFileSync(indexPath, "utf-8");
         const parsed = JSON.parse(raw) as LoadoutIndex;
-        if (parsed && typeof parsed.source === "string" && parsed.source.trim()) {
-          derivedSource = parsed.source.trim();
-        }
-      } catch {
-        // #16c: fallback to <indexPath>.bak if primary index is corrupt JSON
-        try {
-          const bakPath = `${indexPath}.bak`;
-          if (existsSync(bakPath)) {
-            const rawBak = fs.readFileSync(bakPath, "utf-8");
-            const parsedBak = JSON.parse(rawBak) as LoadoutIndex;
-            if (parsedBak && typeof parsedBak.source === "string" && parsedBak.source.trim()) {
-              derivedSource = parsedBak.source.trim();
-            }
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          primaryParseFailed = true;
+          parseReason = "not a JSON object";
+        } else if (typeof parsed.source === "string" && parsed.source.trim()) {
+          const candidateStore = dirname(normalizeHookPath(parsed.source.trim(), projectRoot));
+          if (isCanonicalPathInsideRoots(candidateStore, [canonicalProjectRoot], projectRoot)) {
+            storeDir = candidateStore;
           }
-        } catch {
-          // .bak also missing/corrupt
         }
+      } catch (err) {
+        primaryParseFailed = true;
+        parseReason = err instanceof SyntaxError ? "invalid JSON" : "unreadable index";
       }
 
-      if (derivedSource) {
-        const candidateStore = dirname(normalizeHookPath(derivedSource, projectRoot));
-        const canonicalProjectRoot = resolveCanonicalPath(projectRoot);
-        if (isCanonicalPathInsideRoots(candidateStore, [canonicalProjectRoot], projectRoot)) {
-          storeDir = candidateStore;
+      if (primaryParseFailed) {
+        // #16c / b741ab02: scan default .bak and sibling hashed .<hash>.bak backups.
+        // Prefer an in-project backup whose store contains resolvedEditedPath.
+        let fallbackStore: string | null = null;
+        let matchingStore: string | null = null;
+
+        for (const bakPath of listIndexBackupCandidates(indexPath)) {
+          try {
+            const rawBak = fs.readFileSync(bakPath, "utf-8");
+            const parsedBak = JSON.parse(rawBak) as LoadoutIndex;
+            if (
+              !parsedBak ||
+              typeof parsedBak !== "object" ||
+              typeof parsedBak.source !== "string" ||
+              !parsedBak.source.trim()
+            ) {
+              continue;
+            }
+            const candidateStore = dirname(normalizeHookPath(parsedBak.source.trim(), projectRoot));
+            if (!isCanonicalPathInsideRoots(candidateStore, [canonicalProjectRoot], projectRoot)) {
+              continue;
+            }
+            if (!fallbackStore) {
+              fallbackStore = candidateStore;
+            }
+            const canonicalCandidate = resolveCanonicalPath(candidateStore);
+            if (
+              isPathInsideDir(resolvedEditedPath, candidateStore, startDir) &&
+              isCanonicalPathInsideRoots(resolvedEditedPath, [canonicalCandidate], startDir)
+            ) {
+              matchingStore = candidateStore;
+              break;
+            }
+          } catch {
+            // Backup unreadable or corrupt — keep scanning other candidates
+          }
         }
-        // Else: derived storeDir escapes projectRoot without explicit --store -> reject
+
+        storeDir = matchingStore ?? fallbackStore;
+        if (!storeDir) {
+          indexError =
+            `Project index at ${indexPath} is corrupt (${parseReason}) and no valid backup could recover the memory store. ` +
+            `Run 'loadout-os refresh --project ${projectRoot} --store <dir>' to rebuild it.`;
+        }
       }
     }
+  }
+
+  if (indexError) {
+    return {
+      matchedStore: false,
+      storeDir: null,
+      projectRoot,
+      indexPath,
+      indexError,
+    };
   }
 
   if (!storeDir) {
@@ -378,148 +765,99 @@ export function resolvePostWriteContext(opts: PostWriteOptions = {}): ResolvedPo
 }
 
 /**
- * Slim `UserPromptSubmit` hot path for `runSessionStart({ userPromptSubmit: true })` (c2947425 + 94dbd2de):
+ * Slim `UserPromptSubmit` hot path for `runSessionStart({ userPromptSubmit: true })` (c2947425 + 94dbd2de + 66191cc3):
  *   - Skips `isStoreNewerThanIndex` full directory walks
  *   - Skips synchronous `runRefresh`
  *   - Skips fallback `.md` store scanning
  *   - Checks board staleness via `statSync` mtime against indexed `stale_after_min`
  *     WITHOUT reading full board file bodies
- *   - Enforces canonical `realpathSync` containment on every `entry.path` and `loadedIndex.source`.
+ *   - Enforces canonical `realpathSync` containment on indexPath, every `entry.path`, and `loadedIndex.source`
+ *   - Sanitizes and bounds all emitted warnings.
  */
 export function runUserPromptSubmitFast(opts: SessionStartOptions = {}): SessionStartResult {
-  const warnings: string[] = [];
+  const warnings = createWarningCollector();
   const nowMs = opts.nowMs ?? Date.now();
 
-  const startDir = opts.project
-    ? resolve(opts.project)
-    : opts.cwd
-      ? resolve(opts.cwd)
-      : process.cwd();
+  const discovered = discoverProjectIndex(opts);
+  const loadedIndex = loadContainedProjectIndex(discovered, warnings);
 
-  const envProjectIndex = process.env.AI_LOADOUT_PROJECT_INDEX?.trim();
-  const explicitProject = Boolean(opts.project || envProjectIndex);
-
-  let indexPath: string | null = null;
-  if (envProjectIndex) {
-    indexPath = resolve(envProjectIndex);
-  } else if (opts.project) {
-    indexPath = projectDestFast(opts.project);
-  } else {
-    indexPath = findProjectIndex(startDir);
-  }
-
-  let loadedIndex: LoadoutIndex | null = null;
-  let indexBaseDir = startDir;
-
-  if (indexPath) {
-    indexBaseDir = dirname(dirname(dirname(indexPath)));
-    if (!existsSync(indexPath)) {
-      if (explicitProject) {
-        warnings.push(
-          `[loadout-os] WARNING: project index not found at ${indexPath}. Run 'loadout-os refresh --project <root> --store <dir>' to build it.`,
-        );
-      }
-    } else {
-      try {
-        const raw = fs.readFileSync(indexPath, "utf-8");
-        const parsed = JSON.parse(raw) as LoadoutIndex;
-        if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.entries)) {
-          warnings.push(
-            `[loadout-os] WARNING: project index at ${indexPath} is malformed (missing entries array).`,
-          );
-        } else {
-          loadedIndex = parsed;
-        }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        warnings.push(
-          `[loadout-os] WARNING: failed to parse project index at ${indexPath}: ${msg}`,
-        );
-      }
-    }
-  }
-
-  const canonicalBaseDir = resolveCanonicalPath(indexBaseDir);
-  const allowedRoots: string[] = [canonicalBaseDir];
+  const allowedRoots: string[] = [discovered.canonicalBaseDir];
   if (opts.store) {
     allowedRoots.push(resolveCanonicalPath(opts.store));
   }
 
   // Warn if loadedIndex.source escapes project root when --store was not explicitly passed
-  if (!opts.store && loadedIndex?.source) {
-    const derivedStore = dirname(normalizeHookPath(loadedIndex.source, indexBaseDir));
-    if (!isCanonicalPathInsideRoots(derivedStore, [canonicalBaseDir], indexBaseDir)) {
+  if (!opts.store && loadedIndex && loadedIndex.source !== undefined) {
+    if (typeof loadedIndex.source !== "string" || !loadedIndex.source.trim()) {
       warnings.push(
-        `[loadout-os] WARNING: ignoring external index source outside project root: ${loadedIndex.source} (pass --store to allow an external store).`,
+        `[loadout-os] WARNING: ignoring malformed index source outside project root (pass --store to allow an external store).`,
       );
+    } else {
+      const derivedStore = dirname(normalizeHookPath(loadedIndex.source, discovered.indexBaseDir));
+      if (!isCanonicalPathInsideRoots(derivedStore, [discovered.canonicalBaseDir], discovered.indexBaseDir)) {
+        const safeSource = sanitizeWarningField(loadedIndex.source);
+        warnings.push(
+          `[loadout-os] WARNING: ignoring external index source outside project root: ${safeSource} (pass --store to allow an external store).`,
+        );
+      }
     }
   }
 
   const seenPaths = new Set<string>();
-  if (loadedIndex && Array.isArray(loadedIndex.entries)) {
-    for (const entry of loadedIndex.entries) {
-      if (entry.priority !== "core") continue;
-      if (entry.metadata?.loadout_inject !== "session-start") continue;
+  const candidates = collectSessionStartEntries(
+    loadedIndex,
+    allowedRoots,
+    discovered.indexBaseDir,
+    warnings,
+    seenPaths,
+  );
 
-      if (!isCanonicalPathInsideRoots(entry.path, allowedRoots, indexBaseDir)) {
+  for (const candidate of candidates) {
+    const safeResolved = sanitizeWarningField(candidate.resolvedPath);
+    if (!existsSync(candidate.resolvedPath)) {
+      warnings.push(
+        `[loadout-os] WARNING: session-start file missing on disk: ${safeResolved} (entry '${candidate.id}').`,
+      );
+      continue;
+    }
+
+    let mtimeMs: number;
+    try {
+      // Re-verify canonical target before statSync (defense-in-depth)
+      const realTarget = normalizeHookPath(realpathSync(candidate.resolvedPath));
+      if (!allowedRoots.some((root) => isPathInsideDir(realTarget, root))) {
+        const safeRaw = sanitizeWarningField(candidate.rawPath);
         warnings.push(
-          `[loadout-os] WARNING: rejected session-start entry '${entry.id}' outside project root: ${entry.path}`,
+          `[loadout-os] WARNING: rejected session-start symlink '${candidate.id}' escaping project root: ${safeRaw}`,
         );
         continue;
       }
+      mtimeMs = statSync(candidate.resolvedPath).mtimeMs;
+    } catch (err) {
+      const msg = sanitizeWarningField(err instanceof Error ? err.message : String(err));
+      warnings.push(
+        `[loadout-os] WARNING: session-start file unreadable: ${safeResolved} (${msg}).`,
+      );
+      continue;
+    }
 
-      const resolvedPath = resolve(indexBaseDir, entry.path);
-      const normKey = process.platform === "win32" ? resolvedPath.toLowerCase() : resolvedPath;
-      if (seenPaths.has(normKey)) continue;
-      seenPaths.add(normKey);
-
-      if (!existsSync(resolvedPath)) {
+    const effectiveStaleMin = opts.staleAfterMin ?? candidate.staleAfterMin;
+    if (typeof effectiveStaleMin === "number" && effectiveStaleMin > 0) {
+      const ageMin = (nowMs - mtimeMs) / 60_000;
+      if (ageMin > effectiveStaleMin) {
+        const safeBase = sanitizeWarningField(basename(candidate.resolvedPath));
         warnings.push(
-          `[loadout-os] WARNING: session-start file missing on disk: ${resolvedPath} (entry '${entry.id}').`,
+          `[loadout-os] WARNING: ${safeBase} is stale (${Math.round(ageMin)}m old > threshold ${effectiveStaleMin}m). Refresh ${safeResolved} before acting or compacting.`,
         );
-        continue;
-      }
-
-      let mtimeMs: number;
-      try {
-        // Re-verify canonical target before statSync (defense-in-depth)
-        const realTarget = normalizeHookPath(realpathSync(resolvedPath));
-        if (!allowedRoots.some((root) => isPathInsideDir(realTarget, root))) {
-          warnings.push(
-            `[loadout-os] WARNING: rejected session-start symlink '${entry.id}' escaping project root: ${entry.path}`,
-          );
-          continue;
-        }
-        mtimeMs = statSync(resolvedPath).mtimeMs;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        warnings.push(
-          `[loadout-os] WARNING: session-start file unreadable: ${resolvedPath} (${msg}).`,
-        );
-        continue;
-      }
-
-      const indexedStaleMin =
-        typeof entry.metadata?.stale_after_min === "number"
-          ? entry.metadata.stale_after_min
-          : undefined;
-      const effectiveStaleMin = opts.staleAfterMin ?? indexedStaleMin;
-
-      if (typeof effectiveStaleMin === "number" && effectiveStaleMin > 0) {
-        const ageMin = (nowMs - mtimeMs) / 60_000;
-        if (ageMin > effectiveStaleMin) {
-          warnings.push(
-            `[loadout-os] WARNING: ${basename(resolvedPath)} is stale (${Math.round(ageMin)}m old > threshold ${effectiveStaleMin}m). Refresh ${resolvedPath} before acting or compacting.`,
-          );
-        }
       }
     }
   }
 
-  const output = warnings.length > 0 ? warnings.join("\n") + "\n" : "";
+  const finalWarnings = warnings.finalize();
+  const output = finalWarnings.length > 0 ? finalWarnings.join("\n") + "\n" : "";
   return {
     output,
-    warnings,
+    warnings: finalWarnings,
     injectedFiles: [],
     refreshedStore: false,
     truncatedFiles: [],

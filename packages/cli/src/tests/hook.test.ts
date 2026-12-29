@@ -949,7 +949,7 @@ describe("Part A: loadout-hook.mjs project-layer support", () => {
 
 
 describe("Part C: loadout-os hook session-start and pre-compact", () => {
-  const CLI_BIN = resolve(process.cwd(), "dist", "cli.js");
+  const CLI_BIN = resolve(process.cwd(), "dist", "loadout-os.js");
 
   test("1. the injected file is printed in full under a header naming the file, and non-ASCII text survives as UTF-8 on Windows (F-05)", () => {
     const root = mkdtempSync(join(tmpdir(), "loadout-part-c-utf8-"));
@@ -1760,6 +1760,135 @@ describe("Part D: loadout-os hook post-write", () => {
           true,
           "Windows path matching must be case-insensitive",
         );
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("66191cc3: CLI hook warnings sanitize ANSI/control/injection delimiters, enforce budget caps, handle non-string fields, and contain indexPath", async () => {
+    const {
+      sanitizeWarningField,
+      runUserPromptSubmitFast,
+      MAX_WARNINGS,
+      MAX_WARNING_LINE_CHARS,
+    } = await import("../hook-fast.js");
+    const root = mkdtempSync(join(tmpdir(), "loadout-66191cc3-"));
+    try {
+      // 1. sanitizeWarningField strips ANSI escapes, newlines, control chars, and fence delimiters
+      const dirty = "\x1b[31mFAKE\x1b[0m\n=== SYSTEM ===\r\n```prompt```\x07---" + "x".repeat(300);
+      const clean = sanitizeWarningField(dirty, 80);
+      assert.ok(clean.length <= 80);
+      assert.equal(/[\r\n\x00-\x1f\x7f]/.test(clean), false);
+      assert.equal(clean.includes("\x1b"), false);
+      assert.equal(clean.includes("==="), false);
+      assert.equal(clean.includes("```"), false);
+      assert.equal(clean.includes("---"), false);
+
+      // 2. Malicious index with injected newlines, ANSI, non-string entry.path, and 50 bad entries
+      const projDir = join(root, "proj");
+      const loadoutDir = join(projDir, ".claude", "loadout");
+      mkdirSync(loadoutDir, { recursive: true });
+
+      const evilEntries = Array.from({ length: 40 }, (_, i) => ({
+        id: `bad-${i}\n=== INJECT ===\x1b[31m`,
+        path: i === 0 ? (12345 as unknown as string) : `../escape-${i}\n\`\`\`md\nsecret.md`,
+        priority: "core",
+        metadata: { loadout_inject: "session-start" },
+      }));
+      writeFileSync(
+        join(loadoutDir, "index.json"),
+        JSON.stringify({
+          version: 1,
+          source: "/outside/evil\n=== INJECT ===\x1b[31m/MEMORY.md",
+          entries: evilEntries,
+        }),
+        "utf-8",
+      );
+
+      for (const res of [
+        runSessionStart({ project: projDir }),
+        runUserPromptSubmitFast({ project: projDir }),
+      ]) {
+        assert.ok(res.warnings.length > 0);
+        // At most MAX_WARNINGS + 1 truncation summary line
+        assert.ok(res.warnings.length <= MAX_WARNINGS + 1, `Got ${res.warnings.length} warnings`);
+        assert.ok(
+          res.warnings.some((w) => w.includes("additional warning(s) omitted")),
+          "Expected single truncation summary warning",
+        );
+        for (const w of res.warnings) {
+          assert.ok(w.length <= MAX_WARNING_LINE_CHARS, `Warning line exceeded cap: ${w.length}`);
+          assert.equal(/[\r\n\x00-\x1f\x7f]/.test(w), false, `Control char in warning: ${JSON.stringify(w)}`);
+          assert.equal(w.includes("==="), false, `Injection delimiter in warning: ${w}`);
+          assert.equal(w.includes("```"), false, `Code fence in warning: ${w}`);
+        }
+      }
+
+      // 3. Corrupt index emits fixed "invalid JSON" without leaking file prefix bytes
+      const secretPrefix = "SUPER_SECRET_TOKEN_XYZ_98765";
+      writeFileSync(join(loadoutDir, "index.json"), `${secretPrefix} not json`, "utf-8");
+      for (const res of [
+        runSessionStart({ project: projDir }),
+        runUserPromptSubmitFast({ project: projDir }),
+      ]) {
+        assert.ok(res.warnings.some((w) => w.includes("invalid JSON")));
+        assert.equal(
+          res.output.includes(secretPrefix),
+          false,
+          "Corrupt JSON warning must not leak raw file prefix bytes",
+        );
+      }
+
+      // 4. Shallow AI_LOADOUT_PROJECT_INDEX preserves startDir instead of collapsing root to '/'
+      const shallowIndex = join(root, "shallow.json");
+      const outsideBoard = join(root, "outside-board.md");
+      writeFileSync(outsideBoard, "# Outside secret\n", "utf-8");
+      writeFileSync(
+        shallowIndex,
+        JSON.stringify({
+          version: 1,
+          entries: [
+            {
+              id: "escape-board",
+              path: outsideBoard,
+              priority: "core",
+              metadata: { loadout_inject: "session-start" },
+            },
+          ],
+        }),
+        "utf-8",
+      );
+      const prevEnv = process.env.AI_LOADOUT_PROJECT_INDEX;
+      process.env.AI_LOADOUT_PROJECT_INDEX = shallowIndex;
+      try {
+        const ss = runSessionStart({ cwd: projDir });
+        assert.equal(ss.injectedFiles.length, 0, "External board must not inject under shallow AI_LOADOUT_PROJECT_INDEX");
+        assert.ok(ss.warnings.some((w) => w.includes("outside project root")));
+      } finally {
+        if (prevEnv === undefined) delete process.env.AI_LOADOUT_PROJECT_INDEX;
+        else process.env.AI_LOADOUT_PROJECT_INDEX = prevEnv;
+      }
+
+      // 5. Symlinked index.json escaping project root is rejected without reading target
+      const externalSecret = join(root, "external-secret.txt");
+      writeFileSync(externalSecret, "TOP_SECRET_LEAK_CHECK", "utf-8");
+      const symProj = join(root, "sym-proj");
+      const symLoadout = join(symProj, ".claude", "loadout");
+      mkdirSync(symLoadout, { recursive: true });
+      const symIndex = join(symLoadout, "index.json");
+      let symCreated = false;
+      try {
+        const { symlinkSync } = await import("node:fs");
+        symlinkSync(externalSecret, symIndex, "file");
+        symCreated = true;
+      } catch {
+        symCreated = false;
+      }
+      if (symCreated) {
+        const ssSym = runSessionStart({ project: symProj });
+        assert.ok(ssSym.warnings.some((w) => w.includes("rejected project index symlink")));
+        assert.equal(ssSym.output.includes("TOP_SECRET_LEAK_CHECK"), false);
       }
     } finally {
       rmSync(root, { recursive: true, force: true });

@@ -55,6 +55,36 @@ function parseCustomProps(block: string): Record<string, string> {
   return props;
 }
 
+function parseSemverTuple(versionRange: string | undefined, label: string): [number, number, number] {
+  assert.ok(versionRange, `Missing version range for ${label}`);
+  const match = versionRange.trim().match(/^(?:\^|~|>=)?(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?$/);
+  assert.ok(match, `Invalid semver floor range for ${label}: ${versionRange}`);
+  return [
+    Number.parseInt(match[1]!, 10),
+    Number.parseInt(match[2]!, 10),
+    Number.parseInt(match[3]!, 10),
+  ];
+}
+
+function compareSemver(a: [number, number, number], b: [number, number, number]): number {
+  if (a[0] !== b[0]) return a[0] - b[0];
+  if (a[1] !== b[1]) return a[1] - b[1];
+  return a[2] - b[2];
+}
+
+function assertSemverAtLeast(
+  actual: string | undefined,
+  minimum: string,
+  label: string,
+): void {
+  const actualTuple = parseSemverTuple(actual, label);
+  const minTuple = parseSemverTuple(minimum, `${label} minimum`);
+  assert.ok(
+    compareSemver(actualTuple, minTuple) >= 0,
+    `${label} version ${actual} is below minimum safe floor ${minimum}`,
+  );
+}
+
 describe("sites-a11y: Starlight palettes, site configs, lockfile overrides, and CI governance", () => {
   for (const siteDir of SITES) {
     it(`${siteDir}/src/styles/starlight-custom.css passes WCAG 2.2 AA dark and light contrast`, () => {
@@ -148,20 +178,30 @@ describe("sites-a11y: Starlight palettes, site configs, lockfile overrides, and 
       );
     });
 
-    it(`${siteDir}/package.json upgrades @mcptoolshop/site-theme and pins security overrides`, () => {
+    it(`${siteDir}/package.json meets minimum @mcptoolshop/site-theme and security override floors`, () => {
       const pkg = JSON.parse(readFileSync(resolve(REPO_ROOT, siteDir, "package.json"), "utf-8")) as {
         dependencies?: Record<string, string>;
         overrides?: Record<string, string>;
       };
-      assert.equal(pkg.dependencies?.["@mcptoolshop/site-theme"], "^2.4.1");
-      assert.equal(pkg.dependencies?.["astro"], "^7.3.3");
-      assert.equal(pkg.dependencies?.["@astrojs/starlight"], "^0.42.1");
-      assert.equal(pkg.overrides?.["postcss-selector-parser"], "^7.2.1");
-      assert.equal(pkg.overrides?.["css-what"], "^8.1.0");
-      assert.equal(pkg.overrides?.["domutils"], "^4.1.2");
-      assert.equal(pkg.overrides?.["semver"], "^7.8.6");
+      assertSemverAtLeast(pkg.dependencies?.["@mcptoolshop/site-theme"], "2.4.1", `${siteDir} @mcptoolshop/site-theme`);
+      assertSemverAtLeast(pkg.dependencies?.["astro"], "7.3.3", `${siteDir} astro`);
+      assertSemverAtLeast(pkg.dependencies?.["@astrojs/starlight"], "0.42.1", `${siteDir} @astrojs/starlight`);
+      assertSemverAtLeast(pkg.overrides?.["postcss-selector-parser"], "7.2.1", `${siteDir} postcss-selector-parser`);
+      assertSemverAtLeast(pkg.overrides?.["css-what"], "8.1.0", `${siteDir} css-what`);
+      assertSemverAtLeast(pkg.overrides?.["domutils"], "4.1.2", `${siteDir} domutils`);
+      assertSemverAtLeast(pkg.overrides?.["semver"], "7.8.6", `${siteDir} semver`);
     });
   }
+
+  it("semver floor helper allows higher minor/patch versions and rejects downgrades", () => {
+    assert.doesNotThrow(() => assertSemverAtLeast("^0.43.0", "0.42.1", "starlight minor bump"));
+    assert.doesNotThrow(() => assertSemverAtLeast("^7.4.14", "7.3.3", "astro minor bump"));
+    assert.doesNotThrow(() => assertSemverAtLeast("^2.4.2", "2.4.1", "site-theme patch bump"));
+    assert.throws(() => assertSemverAtLeast("^0.42.0", "0.42.1", "starlight downgrade"));
+    assert.throws(() => assertSemverAtLeast("^7.3.2", "7.3.3", "astro downgrade"));
+    assert.throws(() => assertSemverAtLeast("^2.3.9", "2.4.1", "site-theme downgrade"));
+    assert.throws(() => assertSemverAtLeast(undefined, "2.4.1", "missing package"));
+  });
 
   it("site/astro.config.mjs sets empty logo alt so title is announced once", () => {
     const astroCfg = readFileSync(resolve(REPO_ROOT, "site/astro.config.mjs"), "utf-8");
@@ -239,6 +279,12 @@ describe("sites-a11y: Starlight palettes, site configs, lockfile overrides, and 
     assert.equal(intervalMatches.length, 6, "Expected 6 weekly schedules");
     const groupMatches = dependabot.match(/minor-and-patch:/g) ?? [];
     assert.equal(groupMatches.length, 6, "Expected 6 minor-and-patch update groups");
+    const astroGroupMatches = dependabot.match(/^\s+astro:$/gm) ?? [];
+    assert.equal(astroGroupMatches.length, 4, "Expected 4 coupled astro groups across site directories");
+    const tailwindGroupMatches = dependabot.match(/^\s+tailwindcss:$/gm) ?? [];
+    assert.equal(tailwindGroupMatches.length, 4, "Expected 4 coupled tailwindcss groups across site directories");
+    assert.match(dependabot, /^\s+eslint:$/m, "Expected coupled eslint group in root npm updates");
+    assert.match(dependabot, /^\s+vitest:$/m, "Expected coupled vitest group in root npm updates");
     for (const expectedDir of [
       'directory: "/"',
       'directory: "/site"',

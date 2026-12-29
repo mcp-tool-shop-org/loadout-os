@@ -37,6 +37,7 @@ export {
   classifySubindexFromMetadata,
   frontmatterHooks,
 } from "./analyze.js";
+export type { AnalyzeMemoryOptions } from "./analyze.js";
 
 // ── Index Generator ───────────────────────────────────────────
 export {
@@ -85,8 +86,25 @@ export type {
   ProposedSplitFiles,
 } from "./split.js";
 
-// ── Path resolution ───────────────────────────────────────────
-export { resolveRefPath } from "./paths.js";
+// ── Path resolution & store containment ───────────────────────
+export {
+  resolveRefPath,
+  resolveRefPathInStore,
+  normalizeStorePath,
+  resolveCanonicalStorePath,
+  isPathInsideStoreRoot,
+  isCanonicalInsideStoreRoot,
+  assertContainedWriteTarget,
+  writeAtomicInStore,
+} from "./paths.js";
+
+// ── Shared CLI value parsing ──────────────────────────────────
+export function parseIdSourceValue(raw: string | undefined): import("./types.js").IdSource | undefined {
+  if (raw === undefined) return undefined;
+  const val = raw.trim().toLowerCase();
+  if (val === "title" || val === "name") return val;
+  throw new Error(`Invalid --id-source "${raw}": expected "title" or "name"`);
+}
 
 // ── Stats ─────────────────────────────────────────────────────
 export { generateStats, formatStats } from "./stats.js";
