@@ -16,6 +16,7 @@
   },
   "files": [
     "dist/loadout-os.js",
+    "dist/chunks/*.js",
     "README.md",
     "CHANGELOG.md",
     "LICENSE"

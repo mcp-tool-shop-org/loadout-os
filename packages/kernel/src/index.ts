@@ -34,6 +34,7 @@ export { validateIndex } from "./validate.js";
 
 // ── Merge ─────────────────────────────────────────────────────
 export { mergeIndexes } from "./merge.js";
+export type { MergeOptions } from "./merge.js";
 
 // ── Usage ─────────────────────────────────────────────────────
 export { recordUsage, readUsage, readUsageWithStats, summarizeUsage, summaryToJSON } from "./usage.js";

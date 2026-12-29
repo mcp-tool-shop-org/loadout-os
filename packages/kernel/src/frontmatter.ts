@@ -89,6 +89,8 @@ export function parseFrontmatter(
   frontmatter: Frontmatter | null;
   body: string;
   metadata: Record<string, string | number | boolean>;
+  explicitId?: string;
+  explicitPriority?: Priority;
 } {
   const normalized = content.startsWith("\ufeff") ? content.slice(1) : content;
   const lines = normalized.split("\n");
@@ -298,6 +300,13 @@ export function parseFrontmatter(
   // when Claude Code nests frontmatter keys under `metadata:`.
   const topId = typeof data.id === "string" && data.id.trim() ? data.id.trim() : "";
   const metaId = typeof metadata.id === "string" && metadata.id.trim() ? metadata.id.trim() : "";
+  const explicitId = topId || metaId || undefined;
+  const explicitPriority: Priority | undefined = VALID_PRIORITIES.has(data.priority as string)
+    ? (data.priority as Priority)
+    : VALID_PRIORITIES.has(metadata.priority as string)
+      ? (metadata.priority as Priority)
+      : undefined;
+
   const rawId = topId
     ? topId
     : metaId
@@ -310,14 +319,10 @@ export function parseFrontmatter(
     // #14: no usable id/name — still surface opt-in keys (enforce_limits,
     // max_lines, max_bytes, loadout_role, etc.) so index-file frontmatter
     // without name/id is not silently ignored by callers that read `metadata`.
-    return { frontmatter: null, body: content, metadata };
+    return { frontmatter: null, body: content, metadata, explicitId, explicitPriority };
   }
 
-  const priority: Priority = VALID_PRIORITIES.has(data.priority as string)
-    ? (data.priority as Priority)
-    : VALID_PRIORITIES.has(metadata.priority as string)
-      ? (metadata.priority as Priority)
-      : "domain";
+  const priority: Priority = explicitPriority ?? "domain";
 
   const fm: Frontmatter = {
     id: rawId,
@@ -339,7 +344,7 @@ export function parseFrontmatter(
     ...(supersedes !== undefined ? { supersedes } : {}),
   };
 
-  return { frontmatter: fm, body, metadata };
+  return { frontmatter: fm, body, metadata, explicitId, explicitPriority };
 }
 
 function parseTriggers(raw: unknown): Triggers {

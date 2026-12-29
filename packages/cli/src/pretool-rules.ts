@@ -13,17 +13,19 @@
  * only `default` actions and neutral messages with no hard-coded profile names or memory ids.
  */
 
-import {
+import fs, {
   closeSync,
   existsSync,
-  openSync,
   readdirSync,
   readFileSync,
   readSync,
+  realpathSync,
+  statSync,
 } from "node:fs";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
-import { isAbsolute, join, posix, resolve } from "node:path";
+import { dirname, isAbsolute, join, posix, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import {
   defaultRepliesDir,
@@ -33,6 +35,7 @@ import {
   parseBashCommand,
   prenormalizeStorePaths,
   resolveRuleMemory,
+  sedScriptHasExecuteCommand,
   type CommandSegment,
   type PreToolRule,
   type RuleMatchInput,
@@ -233,40 +236,84 @@ export function hasReviewPassAtHead(
   const escapedRepo = repoShort.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const repoRe = new RegExp(`(?:^|[^a-z0-9_-])${escapedRepo}(?:$|[^a-z0-9_-])`, "i");
   const prRe = new RegExp(`(?:#|\\bPR\\s*#?)${cleanPr}\\b`, "i");
+  const head7 = head8.slice(0, 7);
+
+  const mdNames = entries.filter((name) => name.endsWith(".md"));
+  if (mdNames.length === 0) return false;
+
+  // Partition candidates into filename-hint priority tiers so matching or
+  // newest-mtime replies are opened first without scanning older unrelated files.
+  const tier0: string[] = [];
+  const tier1: string[] = [];
+  const tier2: string[] = [];
+  for (const name of mdNames) {
+    const lower = name.toLowerCase();
+    const hasRepo = lower.includes(repoShort);
+    const hasPr = new RegExp(`(?:^|[^0-9])${cleanPr}(?:$|[^0-9])`).test(lower);
+    const hasHead = head7.length >= 7 && lower.includes(head7);
+    if ((hasRepo && hasPr) || hasHead) {
+      tier0.push(name);
+    } else if (hasRepo || hasPr) {
+      tier1.push(name);
+    } else {
+      tier2.push(name);
+    }
+  }
+
+  const sortNewestFirst = (names: string[]): string[] => {
+    if (names.length <= 1) return names;
+    const withMtime = names.map((name) => {
+      let mtimeMs = 0;
+      try {
+        mtimeMs = statSync(join(repliesDir, name)).mtimeMs;
+      } catch {
+        mtimeMs = 0;
+      }
+      return { name, mtimeMs };
+    });
+    withMtime.sort((a, b) => {
+      if (b.mtimeMs !== a.mtimeMs) return b.mtimeMs - a.mtimeMs;
+      return b.name.localeCompare(a.name);
+    });
+    return withMtime.map((x) => x.name);
+  };
 
   const buf = Buffer.allocUnsafe(256);
-  for (const name of entries) {
-    if (!name.endsWith(".md")) continue;
-    const fullPath = join(repliesDir, name);
-    let fd: number | null = null;
-    try {
-      fd = openSync(fullPath, "r");
-      const bytesRead = readSync(fd, buf, 0, 256, 0);
-      if (bytesRead <= 0) continue;
-      const headText = buf.subarray(0, bytesRead).toString("utf-8");
-      const nlIdx = headText.indexOf("\n");
-      const firstLine = (nlIdx === -1 ? headText : headText.slice(0, nlIdx)).trim();
-      const m = firstLine.match(/\bPASS\s+at\s+([0-9a-f]{7,40})\b/i);
-      if (m && m[1]) {
-        const replySha = m[1].toLowerCase();
-        const cmpLen = Math.min(8, head8.length, replySha.length);
-        if (
-          cmpLen >= 7 &&
-          replySha.slice(0, cmpLen) === head8.slice(0, cmpLen) &&
-          repoRe.test(firstLine) &&
-          prRe.test(firstLine)
-        ) {
-          return true;
+  for (const tier of [tier0, tier1, tier2]) {
+    if (tier.length === 0) continue;
+    const ordered = sortNewestFirst(tier);
+    for (const name of ordered) {
+      const fullPath = join(repliesDir, name);
+      let fd: number | null = null;
+      try {
+        fd = fs.openSync(fullPath, "r");
+        const bytesRead = readSync(fd, buf, 0, 256, 0);
+        if (bytesRead <= 0) continue;
+        const headText = buf.subarray(0, bytesRead).toString("utf-8");
+        const nlIdx = headText.indexOf("\n");
+        const firstLine = (nlIdx === -1 ? headText : headText.slice(0, nlIdx)).trim();
+        const m = firstLine.match(/\bPASS\s+at\s+([0-9a-f]{7,40})\b/i);
+        if (m && m[1]) {
+          const replySha = m[1].toLowerCase();
+          const cmpLen = Math.min(8, head8.length, replySha.length);
+          if (
+            cmpLen >= 7 &&
+            replySha.slice(0, cmpLen) === head8.slice(0, cmpLen) &&
+            repoRe.test(firstLine) &&
+            prRe.test(firstLine)
+          ) {
+            return true;
+          }
         }
-      }
-    } catch {
-      /* ignore unreadable file */
-    } finally {
-      if (fd !== null) {
-        try {
-          closeSync(fd);
-        } catch {
-          /* ignore */
+      } catch {
+        /* ignore unreadable file */
+      } finally {
+        if (fd !== null) {
+          try {
+            closeSync(fd);
+          } catch {
+            /* ignore */
+          }
         }
       }
     }
@@ -505,14 +552,25 @@ export function quotedSpanAfter(
   pos: number,
   window: number = 80,
 ): string | null {
-  const seg = text.slice(pos, pos + window);
-  const m = OPEN_QUOTE.exec(seg);
-  if (!m) return null;
-  const start = pos + m.index + m[0].length;
-  const rest = text.slice(start);
-  const close = CLOSE_QUOTE.exec(rest);
-  if (!close) return null;
-  return rest.slice(0, close.index);
+  const len = text.length;
+  const limit = Math.min(len, pos + window);
+  let openIdx = -1;
+  for (let i = Math.max(0, pos); i < limit; i++) {
+    const code = text.charCodeAt(i);
+    if (code === 34 || code === 0x201c) {
+      openIdx = i;
+      break;
+    }
+  }
+  if (openIdx === -1) return null;
+  const start = openIdx + 1;
+  for (let i = start; i < len; i++) {
+    const code = text.charCodeAt(i);
+    if (code === 34 || code === 0x201c || code === 0x201d) {
+      return text.slice(start, i);
+    }
+  }
+  return null;
 }
 
 export function isSpeechSpan(span: string): boolean {
@@ -522,7 +580,7 @@ export function isSpeechSpan(span: string): boolean {
 }
 
 function lineOf(text: string, pos: number): string {
-  const start = text.slice(0, pos).lastIndexOf("\n") + 1;
+  const start = pos <= 0 ? 0 : text.lastIndexOf("\n", pos - 1) + 1;
   const end = text.indexOf("\n", pos);
   return text
     .slice(start, end !== -1 ? end : text.length)
@@ -981,9 +1039,11 @@ function unwrapSegmentTokens(
 
 function extractSedTargetFilesAndWriteTargets(args: string[]): {
   hasInPlace: boolean;
+  hasExecute: boolean;
   candidates: string[];
 } {
   let hasInPlace = false;
+  let hasExecute = false;
   let hasExplicitExprOrFile = false;
   const positional: string[] = [];
   const scripts: string[] = [];
@@ -1030,8 +1090,11 @@ function extractSedTargetFilesAndWriteTargets(args: string[]): {
     scripts.push(positional[0]);
   }
 
-  // Also extract any `w <file>` target inside sed scripts
+  // Also extract any `w <file>` target (with or without space) and GNU `e` execute commands
   for (const sc of scripts) {
+    if (sedScriptHasExecuteCommand(sc)) {
+      hasExecute = true;
+    }
     for (const wt of extractSedWriteTargets(sc)) {
       if (wt && wt !== "<sed-w>") {
         targetFiles.push(wt);
@@ -1039,7 +1102,7 @@ function extractSedTargetFilesAndWriteTargets(args: string[]): {
     }
   }
 
-  return { hasInPlace, candidates: targetFiles };
+  return { hasInPlace, hasExecute, candidates: targetFiles };
 }
 
 interface CwdTracker {
@@ -1457,6 +1520,123 @@ const LOADOUT_CLI_SUBCOMMANDS = new Set([
   "split",
 ]);
 
+let VERIFIED_CLI_ENTRYPOINTS_CACHE: Set<string> | null = null;
+
+function normCanonicalPath(p: string): string {
+  const slash = p.replace(/\\/g, "/");
+  return process.platform === "win32" ? slash.toLowerCase() : slash;
+}
+
+/**
+ * Resolve the canonical on-disk paths of the installed `loadout-os` and
+ * `claude-memories` CLI entrypoints relative to this module's install location.
+ */
+function getVerifiedCliEntrypoints(): Set<string> {
+  if (VERIFIED_CLI_ENTRYPOINTS_CACHE) return VERIFIED_CLI_ENTRYPOINTS_CACHE;
+  const verified = new Set<string>();
+  const addIfExists = (candidate: string) => {
+    try {
+      if (existsSync(candidate)) {
+        verified.add(normCanonicalPath(realpathSync(candidate)));
+      }
+    } catch {
+      /* ignore unresolvable candidate */
+    }
+  };
+
+  try {
+    const hereDir = dirname(fileURLToPath(import.meta.url));
+    // Walk up 0..3 levels to locate the @mcptoolshop/loadout-os package root
+    // (covers src/, dist/, dist/chunks/).
+    let cliPkgRoot: string | null = null;
+    let probe = hereDir;
+    for (let depth = 0; depth < 4; depth++) {
+      const pkgJsonPath = join(probe, "package.json");
+      if (existsSync(pkgJsonPath)) {
+        try {
+          const pkg = JSON.parse(readFileSync(pkgJsonPath, "utf-8")) as { name?: string };
+          if (pkg.name === "@mcptoolshop/loadout-os") {
+            cliPkgRoot = probe;
+            break;
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+      const parent = dirname(probe);
+      if (parent === probe) break;
+      probe = parent;
+    }
+
+    if (cliPkgRoot) {
+      addIfExists(join(cliPkgRoot, "dist", "loadout-os.js"));
+      addIfExists(join(cliPkgRoot, "dist", "cli.js"));
+      addIfExists(join(cliPkgRoot, "dist", "bin.js"));
+      addIfExists(join(cliPkgRoot, "src", "cli.ts"));
+      addIfExists(join(cliPkgRoot, "src", "bin.ts"));
+      // Monorepo sibling package (@mcptoolshop/claude-memories)
+      addIfExists(join(cliPkgRoot, "..", "memories", "dist", "cli.js"));
+      addIfExists(join(cliPkgRoot, "..", "memories", "src", "cli.ts"));
+      // Installed node_modules sibling or nested claude-memories
+      addIfExists(join(cliPkgRoot, "..", "claude-memories", "dist", "cli.js"));
+      addIfExists(
+        join(cliPkgRoot, "node_modules", "@mcptoolshop", "claude-memories", "dist", "cli.js"),
+      );
+    }
+  } catch {
+    /* fail closed: empty verified set */
+  }
+
+  VERIFIED_CLI_ENTRYPOINTS_CACHE = verified;
+  return verified;
+}
+
+/**
+ * Verify that `node <scriptArg> [subcommand]` points to a real, canonical,
+ * installed `loadout-os` or `claude-memories` CLI entrypoint.
+ * Fails closed when the script does not exist or cannot be resolved via `realpathSync`.
+ */
+function isVerifiedNodeCliInvocation(
+  scriptArg: string,
+  subcommand: string | undefined,
+  effectiveCwd: string,
+): boolean {
+  if (!scriptArg) return false;
+  let candidate = scriptArg.trim();
+  if (!candidate) return false;
+  if (candidate === "~" || candidate.startsWith("~/") || candidate.startsWith("~\\")) {
+    candidate = join(homedir(), candidate.slice(2));
+  }
+  const absPath = isAbsolute(candidate)
+    ? resolve(candidate)
+    : resolve(effectiveCwd || process.cwd(), candidate);
+
+  let canonicalScript: string;
+  try {
+    canonicalScript = normCanonicalPath(realpathSync(absPath));
+  } catch {
+    // Nonexistent or unresolvable script path: fail closed (no exemption).
+    return false;
+  }
+
+  const verified = getVerifiedCliEntrypoints();
+  if (!verified.has(canonicalScript)) {
+    return false;
+  }
+
+  // For generic `cli.{js,mjs,cjs,ts}` basenames, require a recognized CLI subcommand.
+  if (/(?:^|\/)cli\.[cm]?[jt]s$/i.test(canonicalScript)) {
+    return Boolean(
+      subcommand &&
+        (LOADOUT_CLI_SUBCOMMANDS.has(subcommand) ||
+          subcommand === "--help" ||
+          subcommand === "-h" ||
+          subcommand === "--version"),
+    );
+  }
+  return true;
+}
+
 function checkSegmentMemoryShellWrite(
   seg: CommandSegment,
   fullRawCommand: string,
@@ -1486,17 +1666,13 @@ function checkSegmentMemoryShellWrite(
   const args = unwrapped.tokens.slice(1);
   const rawArgs = unwrapped.rawTokens.slice(1);
 
-  // Allowed: any `loadout-os` / `claude-memories` CLI command (directly or via `node <.../cli.js>`)
+  // Allowed: `loadout-os` / `claude-memories` directly, or `node <verified-cli-entrypoint>`
   if (
     isExecutableNamed(cmd0, "loadout-os") ||
     isExecutableNamed(cmd0, "claude-memories") ||
     (isExecutableNamed(cmd0, "node") &&
       args[0] &&
-      (/(?:^|\/)(?:loadout-os|claude-memories)\.[cm]?[jt]s$/i.test(
-        args[0].replace(/\\/g, "/"),
-      ) ||
-        (/(?:^|\/)cli\.[cm]?[jt]s$/i.test(args[0].replace(/\\/g, "/")) &&
-          Boolean(args[1] && LOADOUT_CLI_SUBCOMMANDS.has(args[1])))))
+      isVerifiedNodeCliInvocation(args[0], args[1], effectiveCwd))
   ) {
     return null;
   }
@@ -1573,16 +1749,19 @@ function checkSegmentMemoryShellWrite(
     }
   }
 
-  // 3. `sed -i` / `--in-place` (or `sed` with `w <store-file>`) targeting a memory store path (#25 P2.9)
+  // 3. `sed -i` / `--in-place`, `sed` with `w`/`W <store-file>` (with or without space), or GNU `sed` execute (`e`) referencing a store (#25 P2.9, 520de402)
   if (isExecutableNamed(cmd0, "sed")) {
-    const { hasInPlace, candidates } = extractSedTargetFilesAndWriteTargets(args);
+    const { hasInPlace, hasExecute, candidates } = extractSedTargetFilesAndWriteTargets(args);
     const rawExtracted = extractSedTargetFilesAndWriteTargets(rawArgs);
     const allCandidates = [...candidates, ...rawExtracted.candidates];
-    if (hasInPlace || allCandidates.length > 0) {
+    if (hasInPlace || hasExecute || rawExtracted.hasExecute || allCandidates.length > 0) {
       for (const c of allCandidates) {
         if (isStore(c)) {
           return `sed ${hasInPlace ? "-i " : ""}${c}`;
         }
+      }
+      if ((hasExecute || rawExtracted.hasExecute) && mentionsStore(fullRawCommand)) {
+        return `sed execute command referencing memory store`;
       }
       if (hasInPlace && unwrapped.usedXargs && mentionsStore(fullRawCommand)) {
         return `xargs sed -i (store pipeline)`;
@@ -2175,20 +2354,73 @@ function reconstructEditedLinesFromDisk(
   }
 
   const reconstructedSnippets: string[] = [];
-  let working = fileContent;
 
+  // Single-edit fast path: scan directly without copying the full file buffer.
+  if (editList.length === 1) {
+    const ed = editList[0]!;
+    if (ed.old_string && ed.new_string) {
+      const pos = fileContent.indexOf(ed.old_string);
+      if (pos !== -1) {
+        const lineStart = pos <= 0 ? 0 : fileContent.lastIndexOf("\n", pos - 1) + 1;
+        const matchEnd = pos + ed.old_string.length;
+        const lineEndIdx = fileContent.indexOf("\n", matchEnd);
+        const lineEnd = lineEndIdx === -1 ? fileContent.length : lineEndIdx;
+        reconstructedSnippets.push(
+          fileContent.slice(lineStart, pos) +
+            ed.new_string +
+            fileContent.slice(matchEnd, lineEnd),
+        );
+      }
+    }
+    return reconstructedSnippets;
+  }
+
+  // MultiEdit path: split into lines once and mutate only affected lines in place,
+  // avoiding O(edits * fileSize) full-file string concatenation.
+  const lines = fileContent.split("\n");
   for (const ed of editList) {
     if (!ed.old_string || !ed.new_string) continue;
-    const pos = working.indexOf(ed.old_string);
-    if (pos === -1) continue;
-    const lineStart = working.lastIndexOf("\n", pos) + 1;
-    const matchEnd = pos + ed.old_string.length;
-    const lineEndIdx = working.indexOf("\n", matchEnd);
-    const lineEnd = lineEndIdx === -1 ? working.length : lineEndIdx;
-    const reconstructedLine =
-      working.slice(lineStart, pos) + ed.new_string + working.slice(matchEnd, lineEnd);
-    reconstructedSnippets.push(reconstructedLine);
-    working = working.slice(0, pos) + ed.new_string + working.slice(matchEnd);
+    if (!ed.old_string.includes("\n")) {
+      for (let li = 0; li < lines.length; li++) {
+        const line = lines[li]!;
+        const localPos = line.indexOf(ed.old_string);
+        if (localPos !== -1) {
+          const updated =
+            line.slice(0, localPos) +
+            ed.new_string +
+            line.slice(localPos + ed.old_string.length);
+          reconstructedSnippets.push(updated);
+          if (ed.new_string.includes("\n")) {
+            lines.splice(li, 1, ...updated.split("\n"));
+          } else {
+            lines[li] = updated;
+          }
+          break;
+        }
+      }
+    } else {
+      const oldParts = ed.old_string.split("\n");
+      const k = oldParts.length;
+      for (let li = 0; li <= lines.length - k; li++) {
+        if (!lines[li]!.endsWith(oldParts[0]!)) continue;
+        if (!lines[li + k - 1]!.startsWith(oldParts[k - 1]!)) continue;
+        let middleMatches = true;
+        for (let m = 1; m < k - 1; m++) {
+          if (lines[li + m] !== oldParts[m]) {
+            middleMatches = false;
+            break;
+          }
+        }
+        if (middleMatches) {
+          const prefix = lines[li]!.slice(0, lines[li]!.length - oldParts[0]!.length);
+          const suffix = lines[li + k - 1]!.slice(oldParts[k - 1]!.length);
+          const replaced = prefix + ed.new_string + suffix;
+          reconstructedSnippets.push(replaced);
+          lines.splice(li, k, ...replaced.split("\n"));
+          break;
+        }
+      }
+    }
   }
 
   return reconstructedSnippets;

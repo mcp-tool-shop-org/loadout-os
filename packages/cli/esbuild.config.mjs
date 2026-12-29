@@ -33,22 +33,32 @@
  */
 
 import { build } from "esbuild";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync, rmSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const entry = join(here, "src", "cli.ts");
-const outfile = join(here, "dist", "loadout-os.js");
+const entry = join(here, "src", "bin.ts");
+const outdir = join(here, "dist");
+const chunksDir = join(outdir, "chunks");
+const outfile = join(outdir, "loadout-os.js");
+
+// Clear stale hashed chunks before emitting a fresh split bundle.
+if (existsSync(chunksDir)) {
+  rmSync(chunksDir, { recursive: true, force: true });
+}
 
 await build({
-  entryPoints: [entry],
-  outfile,
+  entryPoints: { "loadout-os": entry },
+  outdir,
   bundle: true,
+  splitting: true,
+  minify: true,
+  chunkNames: "chunks/[name]-[hash]",
   platform: "node",
   format: "esm",
   target: "node20",
-  // The executable shebang is preserved from the entry: src/cli.ts opens with
+  // The executable shebang is preserved from the entry: src/bin.ts opens with
   // `#!/usr/bin/env node`, and esbuild keeps a leading hashbang verbatim in the
   // output. We deliberately do NOT add a `banner` shebang — that would duplicate
   // it (esbuild's preserved one + the banner). A post-bundle assertion below
@@ -75,4 +85,9 @@ if (lines[0] !== "#!/usr/bin/env node" || shebangCount !== 1) {
   process.exit(1);
 }
 
-console.log(`bundled → ${outfile} (${(out.length / 1024).toFixed(1)} kb, shebang OK)`);
+const chunkCount = existsSync(chunksDir)
+  ? readdirSync(chunksDir).filter((f) => f.endsWith(".js")).length
+  : 0;
+console.log(
+  `bundled → ${outfile} (${(out.length / 1024).toFixed(1)} kb entry + ${chunkCount} split chunk(s), minified, shebang OK)`,
+);

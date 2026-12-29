@@ -28,7 +28,7 @@
  *      - Hard internal timeout (default 300 ms) that fails open and logs `timeout`
  */
 
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import fs, { appendFileSync, existsSync, mkdirSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, join, parse, resolve } from "node:path";
 import { homedir } from "node:os";
@@ -538,8 +538,46 @@ function mergeRuleOverride(
   };
 }
 
+interface CachedProfileConfigEntry {
+  mtimeMs: number;
+  size: number;
+  config: ProfileConfig;
+}
+
+const MAX_PROFILE_CONFIG_CACHE = 64;
+const PROFILE_CONFIG_CACHE = new Map<string, CachedProfileConfigEntry>();
+
+function cloneProfileConfig(cfg: ProfileConfig): ProfileConfig {
+  return {
+    ...(cfg.defaultStore ? { defaultStore: cfg.defaultStore } : {}),
+    profiles: { ...cfg.profiles },
+    storePaths: [...cfg.storePaths],
+    profileStores: { ...cfg.profileStores },
+    projectStores: { ...cfg.projectStores },
+    ...(cfg.repliesDir ? { repliesDir: cfg.repliesDir } : {}),
+    rules: { ...cfg.rules },
+    ruleAliases: { ...cfg.ruleAliases },
+    ...(cfg.quoteGate
+      ? {
+          quoteGate: {
+            ...(cfg.quoteGate.speakers ? { speakers: [...cfg.quoteGate.speakers] } : {}),
+            ...(cfg.quoteGate.namedSpeakers
+              ? { namedSpeakers: [...cfg.quoteGate.namedSpeakers] }
+              : {}),
+            ...(cfg.quoteGate.allowlistSuffixes
+              ? { allowlistSuffixes: [...cfg.quoteGate.allowlistSuffixes] }
+              : {}),
+          },
+        }
+      : {}),
+    warnings: [...cfg.warnings],
+  };
+}
+
 /**
  * Load and validate `~/.ai-loadout/profiles.json`.
+ * - Caches parsed configs in-process keyed by `(path, mtimeMs, size)` so repeated
+ *   invocations avoid re-reading and re-parsing unchanged files.
  * - If the default file does not exist and no explicit override was set, returns an empty config.
  * - If an explicit override path is missing, unreadable, malformed JSON, or not a top-level JSON
  *   object, throws a `ProfileConfigError` so callers fail safely (`error_open` in hook; `fail` in doctor).
@@ -554,11 +592,49 @@ export function loadProfileConfig(
     profilesPath || process.env.AI_LOADOUT_PROFILES_PATH?.trim(),
   );
   const resolvedPath = profilesPath ? resolve(profilesPath) : defaultProfilesPath();
+  const cacheKey =
+    process.platform === "win32" ? resolvedPath.toLowerCase() : resolvedPath;
+
+  let mtimeMs: number;
+  let size: number;
+  try {
+    const st = statSync(resolvedPath);
+    mtimeMs = st.mtimeMs;
+    size = st.size;
+  } catch (err) {
+    PROFILE_CONFIG_CACHE.delete(cacheKey);
+    if ((err as NodeJS.ErrnoException).code === "ENOENT" && !explicitOverride) {
+      return {
+        profiles: {},
+        storePaths: [],
+        profileStores: {},
+        projectStores: {},
+        rules: {},
+        ruleAliases: {},
+        warnings: [],
+      };
+    }
+    throw new ProfileConfigError(
+      "PROFILE_CONFIG_NOT_FOUND",
+      `Profile config not found at explicit path: ${resolvedPath}`,
+    );
+  }
+
+  const cached = PROFILE_CONFIG_CACHE.get(cacheKey);
+  if (cached && cached.mtimeMs === mtimeMs && cached.size === size) {
+    if (opts?.onWarning) {
+      for (const w of cached.config.warnings) {
+        opts.onWarning(w);
+      }
+    }
+    return cloneProfileConfig(cached.config);
+  }
 
   let raw: string;
   try {
-    raw = readFileSync(resolvedPath, "utf-8");
+    raw = fs.readFileSync(resolvedPath, "utf-8");
   } catch (err) {
+    PROFILE_CONFIG_CACHE.delete(cacheKey);
     if ((err as NodeJS.ErrnoException).code === "ENOENT" && !explicitOverride) {
       return {
         profiles: {},
@@ -855,7 +931,7 @@ export function loadProfileConfig(
     }
   }
 
-  return {
+  const result: ProfileConfig = {
     ...(defaultStore ? { defaultStore } : {}),
     profiles,
     storePaths,
@@ -867,6 +943,15 @@ export function loadProfileConfig(
     ...(quoteGate ? { quoteGate } : {}),
     warnings,
   };
+  if (PROFILE_CONFIG_CACHE.size >= MAX_PROFILE_CONFIG_CACHE) {
+    PROFILE_CONFIG_CACHE.clear();
+  }
+  PROFILE_CONFIG_CACHE.set(cacheKey, {
+    mtimeMs,
+    size,
+    config: cloneProfileConfig(result),
+  });
+  return result;
 }
 
 /**
@@ -944,14 +1029,48 @@ export function parsePreToolStdin(rawStdin: string): PreToolStdinPayload {
   };
 }
 
+const LARGE_INPUT_FIELD_THRESHOLD = 4096;
+
 /**
  * Compute a SHA-256 hex digest of the input so the decision log never stores
- * raw commands or payload text.
+ * raw commands or payload text. Avoids serializing large Write/Edit file bodies
+ * via `JSON.stringify`, falling back to a bounded deterministic digest over
+ * keys and head/mid/tail slices when any string field exceeds 4 KiB.
  */
 export function hashToolInput(rawInput: string | Record<string, unknown>): string {
-  const serialized =
-    typeof rawInput === "string" ? rawInput : JSON.stringify(rawInput);
-  return createHash("sha256").update(serialized, "utf-8").digest("hex");
+  if (typeof rawInput === "string") {
+    return createHash("sha256").update(rawInput, "utf-8").digest("hex");
+  }
+  let hasLargeField = false;
+  for (const val of Object.values(rawInput)) {
+    if (typeof val === "string" && val.length > LARGE_INPUT_FIELD_THRESHOLD) {
+      hasLargeField = true;
+      break;
+    }
+  }
+  if (!hasLargeField) {
+    return createHash("sha256").update(JSON.stringify(rawInput), "utf-8").digest("hex");
+  }
+  const h = createHash("sha256");
+  const keys = Object.keys(rawInput).sort();
+  for (const k of keys) {
+    h.update(k, "utf-8").update("\0");
+    const v = rawInput[k];
+    if (typeof v === "string" && v.length > LARGE_INPUT_FIELD_THRESHOLD) {
+      const len = v.length;
+      const midStart = Math.max(0, Math.floor(len / 2) - 256);
+      h.update(`str:${len}:`);
+      h.update(v.slice(0, 1024), "utf-8");
+      h.update("\x01");
+      h.update(v.slice(midStart, midStart + 512), "utf-8");
+      h.update("\x01");
+      h.update(v.slice(Math.max(0, len - 1024)), "utf-8");
+    } else {
+      h.update(JSON.stringify(v) ?? "undefined", "utf-8");
+    }
+    h.update("\n");
+  }
+  return h.digest("hex");
 }
 
 // ── Write Payload Extraction ──────────────────────────────────
@@ -1606,69 +1725,287 @@ export function parseBashCommand(
 }
 
 /**
- * Linear (non-backtracking) parser that extracts write-command target filenames (`w <file>` / `W <file>`)
- * from a `sed` script expression (`s/a/b/w out.txt`, `1,10w out.txt`, `/pat/w out.txt`, `w out.txt`).
+ * Scan a bracket expression `[...]` inside a `sed` regex starting at index `i`
+ * (where `script[i] === "["`), returning the index immediately after the closing `]`
+ * (or `script.length` if unclosed). Handles leading `^`/`]`, POSIX classes like
+ * `[:alpha:]`, and backslash escapes so delimiters/letters inside `[...]` never
+ * terminate the enclosing regex or trigger false positives.
  */
-export function extractSedWriteTargets(script: string): string[] {
-  const targets: string[] = [];
-  for (const rawClause of script.split(/[;\n}]+/)) {
-    let c = rawClause.trim();
-    if (!c) continue;
-    if (c.startsWith("s") && c.length >= 4) {
-      const delim = c[1];
-      let delimCount = 1;
-      let idx = 2;
-      while (idx < c.length && delimCount < 3) {
-        if (c[idx] === "\\") {
-          idx += 2;
-          continue;
-        }
-        if (c[idx] === delim) {
-          delimCount++;
-        }
-        idx++;
+function skipSedBracketClass(script: string, startIdx: number): number {
+  let i = startIdx + 1;
+  const len = script.length;
+  if (i < len && script[i] === "^") i++;
+  if (i < len && script[i] === "]") i++;
+  while (i < len) {
+    const ch = script[i];
+    if (ch === "\\") {
+      i += 2;
+      continue;
+    }
+    if (
+      ch === "[" &&
+      i + 1 < len &&
+      (script[i + 1] === ":" || script[i + 1] === "." || script[i + 1] === "=")
+    ) {
+      const marker = script[i + 1];
+      i += 2;
+      while (i + 1 < len && !(script[i] === marker && script[i + 1] === "]")) {
+        i++;
       }
-      if (delimCount === 3) {
-        while (idx < c.length && /[gipmI0-9\s]/.test(c[idx])) {
-          idx++;
-        }
-        if (
-          idx < c.length &&
-          (c[idx] === "w" || c[idx] === "W") &&
-          (idx + 1 === c.length || /\s/.test(c[idx + 1]))
-        ) {
-          targets.push(c.slice(idx + 1).trim() || "<sed-w>");
-        }
+      if (i + 1 < len) {
+        i += 2;
+        continue;
       }
+    }
+    if (ch === "]") {
+      return i + 1;
+    }
+    i++;
+  }
+  return len;
+}
+
+/**
+ * Scan a `sed` regex section up to its closing `delim`, starting right after the
+ * opening delimiter, respecting `\` escapes and `[...]` character classes.
+ * Returns `{ nextIdx, closed }`.
+ */
+function scanSedRegexSection(
+  script: string,
+  startIdx: number,
+  delim: string,
+): { nextIdx: number; closed: boolean } {
+  let i = startIdx;
+  const len = script.length;
+  while (i < len) {
+    const ch = script[i];
+    if (ch === "\\") {
+      i += 2;
+      continue;
+    }
+    if (ch === "[" && delim !== "[") {
+      i = skipSedBracketClass(script, i);
+      continue;
+    }
+    if (ch === delim) {
+      return { nextIdx: i + 1, closed: true };
+    }
+    i++;
+  }
+  return { nextIdx: len, closed: false };
+}
+
+// Linear (non-backtracking) parser over a `sed` script expression that extracts:
+//   - `writeTargets`: filenames targeted by `w`/`W` commands or `s/.../.../w` flags
+//     (with OR without separating whitespace, e.g. `1w/path`, `s/a/x/w/path`)
+//   - `hasExecute`: true when a GNU `sed` `e` command (`1e`, `e cmd`) or
+//     substitution `e` flag (`s/a/id/e`) is present.
+// Properly skips escaped delimiters and `[...]` character classes so literal
+// `e`/`w` characters inside patterns never false-positive.
+function scanSedScript(script: string): {
+  writeTargets: string[];
+  hasExecute: boolean;
+} {
+  const writeTargets: string[] = [];
+  let hasExecute = false;
+  const len = script.length;
+  let i = 0;
+
+  while (i < len) {
+    // Skip clause separators, block braces, and whitespace
+    while (i < len && /[ \t\r\n;{}]/.test(script[i]!)) {
+      i++;
+    }
+    if (i >= len) break;
+
+    // Comment runs to end of line
+    if (script[i] === "#") {
+      while (i < len && script[i] !== "\n") i++;
       continue;
     }
 
-    // Strip leading address ranges (`1,10`, `$`, `/regex/`, `!`, whitespace)
-    let pos = 0;
-    while (pos < c.length) {
-      const ch = c[pos];
-      if (/[0-9$,~+!\s]/.test(ch)) {
-        pos++;
+    // Skip optional address / address range (`1`, `1,10`, `$`, `/regex/`, `\%regex%`, `!`, `~`, `+`)
+    while (i < len) {
+      const ch = script[i]!;
+      if (/[0-9$,~+! \t]/.test(ch)) {
+        i++;
       } else if (ch === "/") {
-        pos++;
-        while (pos < c.length && c[pos] !== "/") {
-          if (c[pos] === "\\") pos++;
-          pos++;
-        }
-        if (pos < c.length) pos++;
+        const res = scanSedRegexSection(script, i + 1, "/");
+        i = res.nextIdx;
+        // Optional GNU address regex modifiers (I, M)
+        while (i < len && (script[i] === "I" || script[i] === "M")) i++;
+      } else if (ch === "\\" && i + 1 < len && script[i + 1] !== "\n") {
+        const delim = script[i + 1]!;
+        const res = scanSedRegexSection(script, i + 2, delim);
+        i = res.nextIdx;
+        while (i < len && (script[i] === "I" || script[i] === "M")) i++;
       } else {
         break;
       }
     }
-    const rest = c.slice(pos);
+
+    // Skip whitespace and opening block brace `{` after address
+    while (i < len && /[ \t{!]/.test(script[i]!)) {
+      i++;
+    }
+    if (i >= len) break;
+
+    const cmd = script[i]!;
+    if (cmd === ";" || cmd === "\n" || cmd === "}") {
+      i++;
+      continue;
+    }
+
+    if (cmd === "s" && i + 1 < len && script[i + 1] !== "\n") {
+      const delim = script[i + 1]!;
+      const pat = scanSedRegexSection(script, i + 2, delim);
+      if (!pat.closed) {
+        i = pat.nextIdx;
+        break;
+      }
+      // Scan replacement section (backslash escapes only, no bracket classes)
+      let replIdx = pat.nextIdx;
+      let replClosed = false;
+      while (replIdx < len) {
+        if (script[replIdx] === "\\") {
+          replIdx += 2;
+          continue;
+        }
+        if (script[replIdx] === delim) {
+          replIdx++;
+          replClosed = true;
+          break;
+        }
+        replIdx++;
+      }
+      i = replIdx;
+      if (!replClosed) break;
+
+      // Scan substitution flags up to `;`, `\n`, or `}`
+      while (i < len && script[i] !== ";" && script[i] !== "\n" && script[i] !== "}") {
+        const flag = script[i]!;
+        if (flag === "w" || flag === "W") {
+          const argStart = i + 1;
+          let argEnd = argStart;
+          while (
+            argEnd < len &&
+            script[argEnd] !== ";" &&
+            script[argEnd] !== "\n" &&
+            script[argEnd] !== "}"
+          ) {
+            argEnd++;
+          }
+          const target = script.slice(argStart, argEnd).trim();
+          writeTargets.push(target || "<sed-w>");
+          i = argEnd;
+          break;
+        }
+        if (flag === "e") {
+          hasExecute = true;
+        }
+        i++;
+      }
+      continue;
+    }
+
+    if (cmd === "y" && i + 1 < len && script[i + 1] !== "\n") {
+      const delim = script[i + 1]!;
+      let pos = i + 2;
+      let closedCount = 0;
+      while (pos < len && closedCount < 2) {
+        if (script[pos] === "\\") {
+          pos += 2;
+          continue;
+        }
+        if (script[pos] === delim) {
+          closedCount++;
+        }
+        pos++;
+      }
+      i = pos;
+      continue;
+    }
+
+    if (cmd === "w" || cmd === "W") {
+      const argStart = i + 1;
+      let argEnd = argStart;
+      while (
+        argEnd < len &&
+        script[argEnd] !== ";" &&
+        script[argEnd] !== "\n" &&
+        script[argEnd] !== "}"
+      ) {
+        argEnd++;
+      }
+      const target = script.slice(argStart, argEnd).trim();
+      writeTargets.push(target || "<sed-w>");
+      i = argEnd;
+      continue;
+    }
+
+    if (cmd === "e") {
+      hasExecute = true;
+      // GNU `e [command]` consumes to end of line
+      while (i < len && script[i] !== "\n" && script[i] !== "}") {
+        i++;
+      }
+      continue;
+    }
+
+    // `a`, `i`, `c` consume text through end of line (with `\` line continuation)
+    if (cmd === "a" || cmd === "i" || cmd === "c") {
+      i++;
+      while (i < len) {
+        if (script[i] === "\\" && i + 1 < len && script[i + 1] === "\n") {
+          i += 2;
+          continue;
+        }
+        if (script[i] === "\n") {
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+
+    // Commands that take a filename or label argument (`r`, `R`, `b`, `t`, `T`, `:`)
     if (
-      (rest.startsWith("w") || rest.startsWith("W")) &&
-      (rest.length === 1 || /\s/.test(rest[1]))
+      cmd === "r" ||
+      cmd === "R" ||
+      cmd === "b" ||
+      cmd === "t" ||
+      cmd === "T" ||
+      cmd === ":"
     ) {
-      targets.push(rest.slice(1).trim() || "<sed-w>");
+      i++;
+      while (i < len && script[i] !== ";" && script[i] !== "\n" && script[i] !== "}") {
+        i++;
+      }
+      continue;
+    }
+
+    // Single-character or numeric-argument commands (`p`, `d`, `q`, `n`, `h`, `g`, `=`, etc.)
+    i++;
+    while (i < len && /[0-9 \t]/.test(script[i]!)) {
+      i++;
     }
   }
-  return targets;
+
+  return { writeTargets, hasExecute };
+}
+
+// Linear (non-backtracking) parser that extracts write-command target filenames (`w <file>` / `W <file>`)
+// from a `sed` script expression (`s/a/b/w out.txt`, `s/a/x/w/path`, `1w/path`, `1,10w out.txt`, `/pat/w out.txt`).
+export function extractSedWriteTargets(script: string): string[] {
+  return scanSedScript(script).writeTargets;
+}
+
+// Detect GNU `sed` execute commands (`1e`, `e cmd`, `/pat/e`) and substitution `e`
+// flags (`s/a/id/e`) while ignoring literal `e` characters inside regex patterns
+// or `[...]` character classes.
+export function sedScriptHasExecuteCommand(script: string): boolean {
+  return scanSedScript(script).hasExecute;
 }
 
 function sedScriptHasWriteCommand(script: string): boolean {
@@ -1806,7 +2143,7 @@ export function isSegmentReadOnly(seg: CommandSegment): boolean {
       scripts.push(positional[0]);
     }
     for (const sc of scripts) {
-      if (sedScriptHasWriteCommand(sc)) return false;
+      if (sedScriptHasWriteCommand(sc) || sedScriptHasExecuteCommand(sc)) return false;
     }
     return true;
   }
@@ -1997,7 +2334,7 @@ export function readDecisionLog(
   },
 ): DecisionLogEntry[] {
   if (!existsSync(logPath)) return [];
-  const raw = readFileSync(logPath, "utf-8");
+  const raw = fs.readFileSync(logPath, "utf-8");
   let aliases = opts?.ruleAliases ?? opts?.profileConfig?.ruleAliases;
   if (!aliases && opts?.profilesPath) {
     aliases = loadProfileConfig(opts.profilesPath).ruleAliases;
@@ -2134,6 +2471,7 @@ export function runPreTool(opts: PreToolOptions = {}): PreToolResult {
 
   const rawStdin = opts.stdinJson ?? "";
   let inputHash = "";
+  let parsedToolInput: Record<string, unknown> | undefined;
   let profile: ProfileName = "default";
   let session = "";
   let toolName = "unknown";
@@ -2153,7 +2491,9 @@ export function runPreTool(opts: PreToolOptions = {}): PreToolResult {
     latency: number,
   ): { entry: DecisionLogEntry; logFailed: boolean } => {
     if (!inputHash) {
-      inputHash = hashToolInput(rawStdin);
+      inputHash = parsedToolInput
+        ? hashToolInput(parsedToolInput)
+        : hashToolInput(rawStdin);
     }
     const logPath = opts.logPath ? resolve(opts.logPath) : defaultDecisionLogPath();
     const entry: DecisionLogEntry = {
@@ -2193,6 +2533,7 @@ export function runPreTool(opts: PreToolOptions = {}): PreToolResult {
     mode = rawMode;
 
     payload = parsePreToolStdin(rawStdin);
+    parsedToolInput = payload.tool_input;
     toolName = payload.tool_name;
     session = payload.session_id ?? "";
     cwd = payload.cwd && payload.cwd.trim() ? payload.cwd.trim() : process.cwd();
@@ -2232,7 +2573,6 @@ export function runPreTool(opts: PreToolOptions = {}): PreToolResult {
       writePayload = extractWritePayload(toolName, payload.tool_input);
     }
 
-    inputHash = hashToolInput(payload.tool_input);
     profileConfig = loadProfileConfig(opts.profilesPath, {
       onWarning: (w) => {
         notes.push(`config_warning:${w}`);

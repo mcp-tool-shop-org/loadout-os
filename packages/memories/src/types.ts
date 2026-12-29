@@ -65,6 +65,35 @@ export interface Diagnostic {
   hint?: string;         // actionable remediation hint
 }
 
+/** Cached in-memory snapshot of one resolved topic file captured during `analyzeMemoryMd`. */
+export interface MemoryFileSnapshot {
+  resolvedPath: string;
+  content: string;
+  frontmatter: import("@mcptoolshop/ai-loadout").Frontmatter | null;
+  metadata: Record<string, string | number | boolean>;
+  isSubindex: boolean;
+  defaultPriority?: import("@mcptoolshop/ai-loadout").Priority;
+  explicitId?: string;
+  explicitPriority?: import("@mcptoolshop/ai-loadout").Priority;
+  tokensEst: number;
+}
+
+/** Shared in-memory snapshot captured by `analyzeMemoryMd` for single-pass `generateIndex` + `validateMemory`. */
+export interface MemoryStoreSnapshot {
+  memoryContent: string;
+  memoryFrontmatter: import("@mcptoolshop/ai-loadout").Frontmatter | null;
+  memoryMetadata: Record<string, string | number | boolean>;
+  hasNamedSubindex: boolean;
+  /** Parsed `<store>/.loadout.json` object, or `null` when absent/malformed. */
+  storeConfig: Record<string, unknown> | null;
+  /** Stat signature of `<store>/.loadout.json` when captured (null when absent). */
+  storeConfigStat: { mtimeMs: number; size: number } | null;
+  /** Map from canonical resolved path key -> captured file snapshot. */
+  files: Record<string, MemoryFileSnapshot>;
+  /** Map from ref lookup key -> canonical file key in `files`. */
+  refToFileKey: Record<string, string>;
+}
+
 /** Analysis report for a MEMORY.md file */
 export interface MemoryAnalysis {
   filePath: string;
@@ -78,6 +107,8 @@ export interface MemoryAnalysis {
   totalTokens: number;
   inlineTokens: number;      // tokens in MEMORY.md itself
   topicTokens: number;       // sum of all referenced topic file tokens
+  /** Optional non-enumerable in-memory snapshot shared with `generateIndex` and `validateMemory`. */
+  snapshot?: MemoryStoreSnapshot;
 }
 
 /** Memory index — extends LoadoutIndex with memory-specific metadata */

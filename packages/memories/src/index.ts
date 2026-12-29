@@ -3,6 +3,8 @@ export type {
   IdSource,
   MemorySection,
   MemoryRef,
+  MemoryFileSnapshot,
+  MemoryStoreSnapshot,
   MemoryAnalysis,
   MemoryIndex,
   Diagnostic,
@@ -28,7 +30,13 @@ export { DEFAULT_TRIGGERS } from "./types.js";
 export { parseMemoryMd } from "./parser.js";
 
 // ── Analyzer ──────────────────────────────────────────────────
-export { analyzeMemoryMd, extractKeywords, detectSubindex } from "./analyze.js";
+export {
+  analyzeMemoryMd,
+  extractKeywords,
+  detectSubindex,
+  classifySubindexFromMetadata,
+  frontmatterHooks,
+} from "./analyze.js";
 
 // ── Index Generator ───────────────────────────────────────────
 export {

@@ -10,6 +10,7 @@
 
 // ── Dispatcher + version ───────────────────────────────────────
 export { dispatch, getVersion, topLevelHelp } from "./cli.js";
+export { dispatchAsync } from "./bin.js";
 
 // ── Console primitives (shared arg parser + structured error) ──
 export {
@@ -50,6 +51,8 @@ export {
   resolveProfile,
   normalizePreToolPath,
   parseBashCommand,
+  extractSedWriteTargets,
+  sedScriptHasExecuteCommand,
   isSegmentReadOnly,
   isBashCommandReadOnly,
   isReadOnlyPassThrough,

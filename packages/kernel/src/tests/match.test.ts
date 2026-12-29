@@ -254,3 +254,39 @@ describe("lookupEntry", () => {
     assert.equal(entry, undefined);
   });
 });
+
+describe("matchLoadout — optimized single/multi-word keyword and pattern parity", () => {
+  it("matches single-word, hyphenated, multi-word keywords and underscore/plain patterns consistently across repeated calls", () => {
+    const index = makeIndex(
+      {
+        id: "multi-kw",
+        keywords: ["deploy", "pull-request", "code review", "smoke-test"],
+        patterns: ["ci_pipeline", "release"],
+      },
+      {
+        id: "single-kw",
+        keywords: ["deploy", "release"],
+        patterns: ["deploy"],
+      },
+    );
+
+    const prompt = "prepare a pull request for code review and deploy the ci pipeline";
+    const first = matchLoadout(prompt, index);
+    const second = matchLoadout(prompt, index);
+
+    assert.deepEqual(first, second);
+    const multi = first.find((r) => r.entry.id === "multi-kw")!;
+    assert.ok(multi);
+    assert.deepEqual(multi.matchedKeywords, ["deploy", "pull-request", "code review"]);
+    assert.deepEqual(multi.matchedPatterns, ["ci_pipeline"]);
+    // 3/4 coverage = 0.75, 3/5 absolute = 0.60 -> base 0.75 + 0.2 patternBonus = 0.95
+    assert.ok(Math.abs(multi.score - 0.95) < 1e-9);
+
+    const single = first.find((r) => r.entry.id === "single-kw")!;
+    assert.ok(single);
+    assert.deepEqual(single.matchedKeywords, ["deploy"]);
+    assert.deepEqual(single.matchedPatterns, ["deploy"]);
+    // 1/2 coverage = 0.5 + 0.2 patternBonus = 0.7
+    assert.ok(Math.abs(single.score - 0.7) < 1e-9);
+  });
+});

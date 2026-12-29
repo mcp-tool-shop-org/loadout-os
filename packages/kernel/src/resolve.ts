@@ -84,23 +84,42 @@ export interface ResolveOptions {
   orgPath?: string;
   /** Explicit session overlay index path. Falls back to $AI_LOADOUT_SESSION. */
   sessionPath?: string;
+  /**
+   * When true, allow `project`-layer entries to overwrite `global`-layer entries
+   * with the same `id`. Defaults to `false` to protect global rules.
+   */
+  allowProjectOverrideGlobal?: boolean;
 }
 
 // ── Project Index Walk-up ────────────────────────────────────────
 
 /**
  * Walk up from `startDir` to the first directory containing `.claude/loadout/index.json`.
- * Returns the absolute path to `index.json` if found, or `null` if none exists up to the filesystem root.
+ * Stops after checking the nearest `.git` directory/file boundary or the user home
+ * directory (and never climbs into the filesystem root), returning `null` if none exists.
  */
 export function findProjectIndex(startDir: string): string | null {
+  const home = resolvePath(homedir());
+  const norm = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
+  const homeNorm = norm(home);
+
   let current = resolvePath(startDir);
   while (true) {
     const candidate = join(current, ".claude", "loadout", "index.json");
     if (existsSync(candidate)) {
       return candidate;
     }
+    // Stop after checking the nearest git repository boundary (.git dir or worktree file)
+    if (existsSync(join(current, ".git"))) {
+      return null;
+    }
+    // Stop after checking the user home directory boundary
+    if (norm(current) === homeNorm) {
+      return null;
+    }
     const parent = dirname(current);
-    if (parent === current) {
+    // Stop before climbing into the filesystem root (or if already at root)
+    if (parent === current || dirname(parent) === parent) {
       return null;
     }
     current = parent;
@@ -196,7 +215,8 @@ export function resolveLoadout(opts?: ResolveOptions): ResolvedLoadout {
   const { layers, searched } = discoverLayers(opts);
 
   const merged = mergeIndexes(
-    layers.map((l) => ({ name: l.name, index: l.index }))
+    layers.map((l) => ({ name: l.name, index: l.index })),
+    { allowProjectOverrideGlobal: opts?.allowProjectOverrideGlobal },
   );
 
   return { merged, layers, searched };
