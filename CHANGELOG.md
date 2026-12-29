@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.5] - 2026-12-29
+
+- fix(security): fail closed in `memory-shell-write` on unknown/abbreviated GNU `sed` options and missing option arguments (`pretool-fast.ts`, `pretool-rules.ts`), and enforce `lstatSync` + `O_NOFOLLOW` + canonical `realpathSync` containment in `runSnapshotAndMirror` (`refresh.ts`) so symlinked sources or destinations cannot leak or overwrite external files ([#66](https://github.com/mcp-tool-shop-org/loadout-os/pull/66))
+
 ## [1.2.4] - 2026-12-29
 
 - fix(security): enforced canonical `realpath` store-root containment and symlink/ReDoS guards in `claude-memories`, sanitized/budgeted CLI hook warnings with contained `indexPath`, unified GNU/POSIX `sed` flag parsing, and added `.bak` recovery with fail-closed exit 2 on unrecoverable corrupt indexes ([#64](https://github.com/mcp-tool-shop-org/loadout-os/pull/64))
