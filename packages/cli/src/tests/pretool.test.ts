@@ -4726,6 +4726,68 @@ describe("520de402 & 2e03181b: hardened sed parser, canonical CLI path verificat
       openSpy.mock.restore();
     }
   });
+
+  it("a53b5de8: fails closed when sed has unknown/abbreviated flags or missing option args targeting a memory store", () => {
+    const storeSlash = storeDir.replace(/\\/g, "/");
+    const blockedCmds = [
+      `sed -l 80 '1w ${storeSlash}/BOARD.md' README.md`,
+      `sed --line-length 80 '1w ${storeSlash}/BOARD.md' README.md`,
+      `sed --line-l 80 '1w ${storeSlash}/BOARD.md' README.md`,
+      `sed --in-p 's/a/b/' "${storeSlash}/BOARD.md"`,
+      `sed --expr '1w ${storeSlash}/BOARD.md' README.md`,
+      `sed --unknown-flag 's/a/b/' "${storeSlash}/BOARD.md"`,
+      `sed -e`,
+      `sed -l`,
+    ];
+
+    // Commands that reference the store or have malformed/unknown flags against the store must block
+    for (const cmd of blockedCmds) {
+      if (!cmd.includes("BOARD.md")) continue;
+      const res = runPreTool({
+        stdinJson: JSON.stringify({
+          tool_name: "Bash",
+          tool_input: { command: cmd },
+          cwd: tempDir,
+        }),
+        profilesPath,
+        logPath,
+      });
+      assert.equal(res.exitCode, 2, `Expected sed flag bypass to be blocked: ${cmd}`);
+      assert.ok(
+        res.logEntry?.matched.some((m) => m.id === "memory-shell-write"),
+        `Expected memory-shell-write match for: ${cmd}`,
+      );
+    }
+
+    // parseSedArgs accurately reports missing option args for -l / -e and consumes -l arg cleanly
+    const resLineLen = parseBashCommand("sed -l 80 's/a/b/' README.md");
+    assert.equal(isBashCommandReadOnly(resLineLen), false);
+
+    // Safe unrelated sed command without store reference stays allowed
+    const safeRes = runPreTool({
+      stdinJson: JSON.stringify({
+        tool_name: "Bash",
+        tool_input: { command: "sed -l 80 's/foo/bar/' README.md" },
+        cwd: tempDir,
+      }),
+      profilesPath,
+      logPath,
+    });
+    assert.equal(safeRes.exitCode, 0, "Unrelated sed -l 80 on README.md should stay allowed");
+
+    // Missing -e argument referencing store must fail closed
+    const missingERes = runPreTool({
+      stdinJson: JSON.stringify({
+        tool_name: "Bash",
+        tool_input: { command: `sed -n "${storeSlash}/BOARD.md" -e` },
+        cwd: tempDir,
+      }),
+      profilesPath,
+      logPath,
+    });
+    assert.equal(missingERes.exitCode, 2, "sed with missing -e argument referencing store must block");
+    assert.ok(missingERes.logEntry?.matched.some((m) => m.id === "memory-shell-write"));
+  });
 });
 
 

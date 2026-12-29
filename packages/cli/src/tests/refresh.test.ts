@@ -32,6 +32,7 @@ import { fileURLToPath } from "node:url";
 import * as refreshMod from "../refresh.js";
 import {
   runRefresh,
+  runSnapshotAndMirror,
   printRefresh,
   defaultDest,
   projectDest,
@@ -1697,6 +1698,58 @@ test("903a453c: unchanged snapshot/mirror skips copyFileSync and fixSummaries re
     } finally {
       readSpy.mock.restore();
       parseSpy.mock.restore();
+    }
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test("2e134b29: runSnapshotAndMirror skips symlinked store .md files and refuses destination symlinks in snapshotRepo", async () => {
+  const { symlinkSync } = await import("node:fs");
+  const sb = makeRefreshSandbox({ valid: true });
+  try {
+    const outsideDir = join(sb.dir, "outside");
+    mkdirSync(outsideDir, { recursive: true });
+    const outsideSecret = join(outsideDir, "secret.md");
+    const outsideVictim = join(outsideDir, "victim.md");
+    writeFileSync(outsideSecret, "TOP-SECRET-HOST-FILE\n", "utf-8");
+    writeFileSync(outsideVictim, "ORIGINAL-VICTIM-CONTENT\n", "utf-8");
+
+    const snapDir = join(sb.dir, "snap-sym");
+    mkdirSync(snapDir, { recursive: true });
+
+    let fileSymlinksSupported = true;
+    try {
+      symlinkSync(outsideSecret, join(sb.storeDir, "leaked.md"), "file");
+    } catch (err) {
+      if (err && ((err as NodeJS.ErrnoException).code === "EPERM" || (err as NodeJS.ErrnoException).code === "EACCES")) {
+        fileSymlinksSupported = false;
+      } else {
+        throw err;
+      }
+    }
+
+    if (fileSymlinksSupported) {
+      // Source symlink pointing outside storeDir MUST NOT be copied into snapshotRepo
+      const snap = runSnapshotAndMirror({ storeDir: sb.storeDir, snapshotRepo: snapDir });
+      assert.equal(snap.committed, true);
+      assert.equal(existsSync(join(snapDir, "leaked.md")), false, "Symlinked store file must not be copied");
+
+      // Destination symlink in snapshotRepo pointing outside MUST be rejected and NOT overwrite victim
+      const victimLinkPath = join(snapDir, "MEMORY.md");
+      rmSync(victimLinkPath, { force: true });
+      symlinkSync(outsideVictim, victimLinkPath, "file");
+      assert.throws(
+        () => runSnapshotAndMirror({ storeDir: sb.storeDir, snapshotRepo: snapDir }),
+        (err: unknown) => err instanceof RefreshError && err.code === "SNAPSHOT_SYMLINK_REJECTED",
+      );
+      assert.equal(readFileSync(outsideVictim, "utf-8"), "ORIGINAL-VICTIM-CONTENT\n");
+    } else {
+      // Even without file symlink privilege, directory junction named evil.md MUST be skipped safely
+      symlinkSync(outsideDir, join(sb.storeDir, "evil-dir.md"), "junction");
+      const snap = runSnapshotAndMirror({ storeDir: sb.storeDir, snapshotRepo: snapDir });
+      assert.equal(snap.committed, true);
+      assert.equal(existsSync(join(snapDir, "evil-dir.md")), false);
     }
   } finally {
     sb.cleanup();
