@@ -27,7 +27,7 @@ import fs, {
 } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { dirname, extname, isAbsolute, join, resolve } from "node:path";
+import { dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
 
 import {
@@ -390,13 +390,114 @@ function readLooseGitSha(gitDir: string, refName: string): string | null {
 }
 
 /**
- * Return true iff `srcPath` and `dstPath` both exist as files with identical byte contents.
+ * Return true iff `candidate` resolves inside `root` (case-insensitive on Windows).
+ */
+function isPathInsideRoot(candidate: string, root: string): boolean {
+  const rel = process.platform === "win32"
+    ? relative(root.toLowerCase(), candidate.toLowerCase())
+    : relative(root, candidate);
+  return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
+}
+
+/**
+ * Copy a regular non-symlink file from `storeDir` into `snapshotRepo` without
+ * following source or destination symlinks. Enforces canonical containment inside
+ * both `realStoreDir` and `realSnapshotRepo`.
+ */
+function copyRegularFileNoFollow(
+  srcPath: string,
+  dstPath: string,
+  realStoreDir: string,
+  realSnapshotRepo: string,
+): void {
+  const srcLstat = fs.lstatSync(srcPath);
+  if (srcLstat.isSymbolicLink() || !srcLstat.isFile()) {
+    throw new RefreshError(
+      "SNAPSHOT_SYMLINK_REJECTED",
+      `Refusing to snapshot non-regular or symlinked store entry: ${srcPath}`,
+      1,
+    );
+  }
+  const realSrc = fs.realpathSync(srcPath);
+  if (!isPathInsideRoot(realSrc, realStoreDir)) {
+    throw new RefreshError(
+      "SNAPSHOT_SYMLINK_REJECTED",
+      `Refusing to snapshot store entry resolving outside store directory: ${srcPath}`,
+      1,
+    );
+  }
+
+  let dstExists = false;
+  try {
+    const dstLstat = fs.lstatSync(dstPath);
+    if (dstLstat.isSymbolicLink() || !dstLstat.isFile()) {
+      throw new RefreshError(
+        "SNAPSHOT_SYMLINK_REJECTED",
+        `Refusing to overwrite non-regular or symlinked snapshot entry: ${dstPath}`,
+        1,
+      );
+    }
+    const realDst = fs.realpathSync(dstPath);
+    if (!isPathInsideRoot(realDst, realSnapshotRepo)) {
+      throw new RefreshError(
+        "SNAPSHOT_SYMLINK_REJECTED",
+        `Refusing to overwrite snapshot entry resolving outside snapshot repo: ${dstPath}`,
+        1,
+      );
+    }
+    dstExists = true;
+  } catch (err) {
+    if (err instanceof RefreshError) throw err;
+    if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") throw err;
+  }
+
+  const noFollow = typeof fs.constants.O_NOFOLLOW === "number" ? fs.constants.O_NOFOLLOW : 0;
+  let srcFd = -1;
+  let dstFd = -1;
+  try {
+    srcFd = fs.openSync(srcPath, fs.constants.O_RDONLY | noFollow);
+    if (!fs.fstatSync(srcFd).isFile()) {
+      throw new RefreshError(
+        "SNAPSHOT_SYMLINK_REJECTED",
+        `Refusing to snapshot non-regular store file: ${srcPath}`,
+        1,
+      );
+    }
+    const payload = fs.readFileSync(srcFd);
+    const dstFlags =
+      fs.constants.O_WRONLY |
+      (dstExists ? fs.constants.O_TRUNC : fs.constants.O_CREAT | fs.constants.O_EXCL) |
+      noFollow;
+    dstFd = fs.openSync(dstPath, dstFlags, 0o644);
+    if (!fs.fstatSync(dstFd).isFile()) {
+      throw new RefreshError(
+        "SNAPSHOT_SYMLINK_REJECTED",
+        `Refusing to write non-regular snapshot target: ${dstPath}`,
+        1,
+      );
+    }
+    fs.writeFileSync(dstFd, payload);
+  } finally {
+    if (srcFd >= 0) fs.closeSync(srcFd);
+    if (dstFd >= 0) fs.closeSync(dstFd);
+  }
+}
+
+/**
+ * Return true iff `srcPath` and `dstPath` both exist as regular non-symlink files
+ * with identical byte contents.
  */
 function filesHaveSameContent(srcPath: string, dstPath: string): boolean {
   try {
-    const srcStat = statSync(srcPath);
-    const dstStat = statSync(dstPath);
-    if (!srcStat.isFile() || !dstStat.isFile() || srcStat.size !== dstStat.size) {
+    const srcStat = fs.lstatSync(srcPath);
+    const dstStat = fs.lstatSync(dstPath);
+    if (
+      srcStat.isSymbolicLink() ||
+      dstStat.isSymbolicLink() ||
+      !srcStat.isFile() ||
+      !dstStat.isFile() ||
+      srcStat.size !== dstStat.size
+    ) {
       return false;
     }
     return Buffer.compare(fs.readFileSync(srcPath), fs.readFileSync(dstPath)) === 0;
@@ -445,21 +546,51 @@ export function runSnapshotAndMirror(opts: {
     newlyInitialized = true;
   }
 
-  // Copy only changed store *.md files into snapshotRepo and remove deleted *.md files
+  // Copy only changed regular (non-symlink) store *.md files contained within storeDir
+  // into snapshotRepo (refusing destination symlinks), and remove deleted *.md files.
+  const realStoreDir = fs.realpathSync(storeDir);
+  const realSnapshotRepo = fs.realpathSync(snapshotRepo);
   const storeMdFiles = new Set<string>();
   let filesChanged = false;
   for (const entry of readdirSync(storeDir)) {
+    if (extname(entry) !== ".md") continue;
     const full = join(storeDir, entry);
     try {
-      if (statSync(full).isFile() && extname(entry) === ".md") {
-        storeMdFiles.add(entry);
-        const destFile = join(snapshotRepo, entry);
-        if (!filesHaveSameContent(full, destFile)) {
-          fs.copyFileSync(full, destFile);
-          filesChanged = true;
-        }
+      const entryStat = fs.lstatSync(full);
+      if (entryStat.isSymbolicLink() || !entryStat.isFile()) {
+        continue;
       }
-    } catch {
+      if (!isPathInsideRoot(fs.realpathSync(full), realStoreDir)) {
+        continue;
+      }
+      const destFile = join(snapshotRepo, entry);
+      try {
+        const destStat = fs.lstatSync(destFile);
+        if (destStat.isSymbolicLink() || !destStat.isFile()) {
+          throw new RefreshError(
+            "SNAPSHOT_SYMLINK_REJECTED",
+            `Refusing to overwrite non-regular or symlinked snapshot entry: ${destFile}`,
+            1,
+          );
+        }
+        if (!isPathInsideRoot(fs.realpathSync(destFile), realSnapshotRepo)) {
+          throw new RefreshError(
+            "SNAPSHOT_SYMLINK_REJECTED",
+            `Refusing to overwrite snapshot entry resolving outside snapshot repo: ${destFile}`,
+            1,
+          );
+        }
+      } catch (destErr) {
+        if (destErr instanceof RefreshError) throw destErr;
+        if ((destErr as NodeJS.ErrnoException)?.code !== "ENOENT") throw destErr;
+      }
+      storeMdFiles.add(entry);
+      if (!filesHaveSameContent(full, destFile)) {
+        copyRegularFileNoFollow(full, destFile, realStoreDir, realSnapshotRepo);
+        filesChanged = true;
+      }
+    } catch (err) {
+      if (err instanceof RefreshError) throw err;
       /* ignore unreadable */
     }
   }
@@ -468,7 +599,8 @@ export function runSnapshotAndMirror(opts: {
     if (entry === ".git") continue;
     const full = join(snapshotRepo, entry);
     try {
-      if (statSync(full).isFile() && extname(entry) === ".md" && !storeMdFiles.has(entry)) {
+      const st = fs.lstatSync(full);
+      if (!st.isSymbolicLink() && st.isFile() && extname(entry) === ".md" && !storeMdFiles.has(entry)) {
         unlinkSync(full);
         filesChanged = true;
       }

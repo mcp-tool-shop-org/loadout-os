@@ -1042,6 +1042,8 @@ function unwrapSegmentTokens(
 function extractSedTargetFilesAndWriteTargets(args: string[]): {
   hasInPlace: boolean;
   hasExecute: boolean;
+  hasUnknownOption: boolean;
+  hasMissingOptionArg: boolean;
   candidates: string[];
 } {
   const parsed = parseSedArgs(args);
@@ -1059,7 +1061,13 @@ function extractSedTargetFilesAndWriteTargets(args: string[]): {
     }
   }
 
-  return { hasInPlace: parsed.hasInPlace, hasExecute, candidates: targetFiles };
+  return {
+    hasInPlace: parsed.hasInPlace,
+    hasExecute,
+    hasUnknownOption: parsed.hasUnknownOption,
+    hasMissingOptionArg: parsed.hasMissingOptionArg,
+    candidates: targetFiles,
+  };
 }
 
 interface CwdTracker {
@@ -1763,11 +1771,28 @@ function checkSegmentMemoryShellWrite(
     }
   }
 
-  // 3. `sed -i` / `--in-place`, `sed` with `w`/`W <store-file>` (with or without space), or GNU `sed` execute (`e`) referencing a store (#25 P2.9, 520de402)
+  // 3. `sed -i` / `--in-place`, `sed` with `w`/`W <store-file>` (with or without space), or GNU `sed` execute (`e`) referencing a store (#25 P2.9, 520de402),
+  //    plus fail-closed blocking on unknown/abbreviated flags or missing option arguments targeting a memory store (a53b5de8).
   if (isExecutableNamed(cmd0, "sed")) {
-    const { hasInPlace, hasExecute, candidates } = extractSedTargetFilesAndWriteTargets(args);
+    const { hasInPlace, hasExecute, hasUnknownOption, hasMissingOptionArg, candidates } =
+      extractSedTargetFilesAndWriteTargets(args);
     const rawExtracted = extractSedTargetFilesAndWriteTargets(rawArgs);
     const allCandidates = [...candidates, ...rawExtracted.candidates];
+    const hasFlagUncertainty =
+      hasUnknownOption ||
+      hasMissingOptionArg ||
+      rawExtracted.hasUnknownOption ||
+      rawExtracted.hasMissingOptionArg;
+    if (hasFlagUncertainty) {
+      if (
+        allCandidates.some((c) => isStore(c)) ||
+        args.some((a) => !a.startsWith("-") && isStore(a)) ||
+        rawArgs.some((a) => !a.startsWith("-") && isStore(a)) ||
+        mentionsStore(fullRawCommand)
+      ) {
+        return `sed (unknown/abbreviated flag or missing option argument referencing memory store)`;
+      }
+    }
     if (hasInPlace || hasExecute || rawExtracted.hasExecute || allCandidates.length > 0) {
       for (const c of allCandidates) {
         if (isStore(c)) {

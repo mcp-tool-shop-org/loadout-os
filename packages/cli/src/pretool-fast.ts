@@ -1036,6 +1036,14 @@ export function parseSedArgs(args: string[]): ParsedSedArgs {
       } else if (a.startsWith("--file=")) {
         hasFile = true;
         hasExplicitExprOrFile = true;
+      } else if (a === "--line-length") {
+        if (i + 1 >= args.length) {
+          hasMissingOptionArg = true;
+        } else {
+          i++;
+        }
+      } else if (a.startsWith("--line-length=")) {
+        // Known GNU sed wrap-width flag; argument attached after `=`.
       } else if (a === "--in-place" || a.startsWith("--in-place=")) {
         hasInPlace = true;
       } else {
@@ -1077,6 +1085,17 @@ export function parseSedArgs(args: string[]): ParsedSedArgs {
         hasInPlace = true;
         // Any remaining characters in the cluster are the optional backup suffix
         break;
+      }
+      if (ch === "l") {
+        const attached = cluster.slice(j + 1);
+        if (attached.length === 0) {
+          if (i + 1 >= args.length) {
+            hasMissingOptionArg = true;
+          } else {
+            i++;
+          }
+        }
+        break; // remaining chars belonged to -l line-length argument
       }
       if (ch === "n") {
         hasQuiet = true;
