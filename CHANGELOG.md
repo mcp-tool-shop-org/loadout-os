@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.4] - 2026-12-29
+
+- fix(security): enforced canonical `realpath` store-root containment and symlink/ReDoS guards in `claude-memories`, sanitized/budgeted CLI hook warnings with contained `indexPath`, unified GNU/POSIX `sed` flag parsing, and added `.bak` recovery with fail-closed exit 2 on unrecoverable corrupt indexes ([#64](https://github.com/mcp-tool-shop-org/loadout-os/pull/64))
+- fix(cli,perf): canonicalized symlinked CLI entrypoint guards, unified CLI routing in `router.ts` with bundled binary + symlink tests, split `pretool-fast` read-only gate before rule loading, and deduplicated refresh snapshot/summary I/O ([#64](https://github.com/mcp-tool-shop-org/loadout-os/pull/64))
+- chore(ci): added ESLint v9 lint gate, PR Node 22 Astro site build, unified workspace TypeScript, grouped Dependabot ecosystems, and tightened publishable package `files` whitelists ([#64](https://github.com/mcp-tool-shop-org/loadout-os/pull/64))
+
 ## [1.2.3] - 2026-12-29
 
 - fix(security): canonical `realpathSync` containment and `max_lines`/`max_bytes` ceilings on `runSessionStart`/`runPostWrite`, linear `sed` scanner for spaceless `w`/`W` and GNU `e` commands, canonical `realpathSync` Node CLI verification, prompt hook sanitization/length caps/project-path validation, bounded `.git`/`homedir` walk-up, default `global`-layer ID protection in `mergeIndexes`, and `sha256` lockfile/backup hashes in `refresh.ts` (#62)
