@@ -1,6 +1,6 @@
-/* Align Starlight with @mcptoolshop/site-theme dark palette */
+/* Align Starlight with @mcptoolshop/site-theme dark/light palettes */
 /* Accent: #3b82f6 (blue) — ai-loadout brand */
-:root {
+:root:not([data-theme='light']) {
   --sl-color-accent-low: #1e1b4b;
   --sl-color-accent: #3b82f6;
   --sl-color-accent-high: #93c5fd;
@@ -12,7 +12,39 @@
   --sl-color-hairline: #27272a;
   --sl-color-gray-6: #18181b;
   --sl-color-gray-5: #27272a;
+  --sl-color-gray-3: #a1a1aa;
   --sl-color-white: #fafafa;
   --sl-color-text: #e4e4e7;
   --sl-color-text-accent: #93c5fd;
+}
+
+:root[data-theme='light'] {
+  --sl-color-accent-low: #dbeafe;
+  --sl-color-accent: #1d4ed8;
+  --sl-color-accent-high: #1e40af;
+  --sl-color-bg-nav: #ffffff;
+  --sl-color-bg-sidebar: #ffffff;
+  --sl-color-bg: #fafafa;
+  --sl-color-black: #ffffff;
+  --sl-color-white: #18181b;
+  --sl-color-text: #27272a;
+  --sl-color-text-accent: #1d4ed8;
+  --sl-color-gray-1: #27272a;
+  --sl-color-gray-2: #3f3f46;
+  --sl-color-gray-3: #52525b;
+  --sl-color-gray-4: #a1a1aa;
+  --sl-color-gray-5: #d4d4d8;
+  --sl-color-gray-6: #e4e4e7;
+  --sl-color-hairline-light: #e4e4e7;
+  --sl-color-hairline: #e4e4e7;
+}
+
+:root .expressive-code .copy button {
+  opacity: 1;
+  border: 1px solid #a1a1aa;
+}
+
+:root[data-theme='light'] .expressive-code .copy button {
+  opacity: 1;
+  border: 1px solid #52525b;
 }
