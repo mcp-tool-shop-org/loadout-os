@@ -225,7 +225,7 @@ describe("discoverLayers", () => {
 // ── resolveLoadout ───────────────────────────────────────────────
 
 describe("resolveLoadout", () => {
-  it("merges layers with later overriding earlier", () => {
+  it("protects global entries from project overrides by default (and allows explicit opt-in)", () => {
     const { root, globalDir, projectRoot } = setupTmpDirs();
     writeIndex(globalDir, makeIndex([
       makeEntry({ id: "auth", summary: "Global auth" }),
@@ -240,10 +240,20 @@ describe("resolveLoadout", () => {
 
     assert.equal(result.merged.entries.length, 3);
     const auth = result.merged.entries.find((e) => e.id === "auth")!;
-    assert.equal(auth.summary, "Project auth");
-    assert.equal(result.merged.provenance["auth"], "project");
+    assert.equal(auth.summary, "Global auth");
+    assert.equal(result.merged.provenance["auth"], "global");
     assert.equal(result.merged.provenance["logging"], "global");
     assert.equal(result.merged.provenance["ci"], "project");
+    assert.equal(result.merged.conflicts[0].resolution, "blocked");
+
+    const optedIn = resolveLoadout({
+      globalDir,
+      projectRoot,
+      allowProjectOverrideGlobal: true,
+    });
+    assert.equal(optedIn.merged.entries.find((e) => e.id === "auth")!.summary, "Project auth");
+    assert.equal(optedIn.merged.provenance["auth"], "project");
+    assert.equal(optedIn.merged.conflicts[0].resolution, "override");
     cleanup(root);
   });
 
@@ -471,5 +481,61 @@ describe("findProjectIndex and walkUpProject", () => {
     assert.equal(resolved.layers[0].name, "project");
     assert.equal(resolved.merged.entries[0].id, "override-rule");
     cleanup(root);
+  });
+
+  it("stops walk-up at the nearest .git directory boundary and does not load a parent index above .git", () => {
+    const root = mkdtempSync(join(tmpdir(), "ai-loadout-git-boundary-"));
+    try {
+      // Plant an index in a parent directory ABOVE the git repository
+      mkdirSync(join(root, ".claude", "loadout"), { recursive: true });
+      writeIndex(
+        join(root, ".claude", "loadout"),
+        makeIndex([makeEntry({ id: "planted-parent-rule" })]),
+      );
+
+      // Inside a nested git repo with NO project index of its own
+      const repoRoot = join(root, "untrusted-repo");
+      const nestedDir = join(repoRoot, "src", "components");
+      mkdirSync(join(repoRoot, ".git"), { recursive: true });
+      mkdirSync(nestedDir, { recursive: true });
+
+      assert.equal(
+        findProjectIndex(nestedDir),
+        null,
+        "findProjectIndex must stop at .git and not load parent directory index",
+      );
+
+      // When the git repo itself DOES have .claude/loadout/index.json, it is still found
+      mkdirSync(join(repoRoot, ".claude", "loadout"), { recursive: true });
+      writeIndex(
+        join(repoRoot, ".claude", "loadout"),
+        makeIndex([makeEntry({ id: "repo-own-rule" })]),
+      );
+      assert.equal(
+        findProjectIndex(nestedDir),
+        join(repoRoot, ".claude", "loadout", "index.json"),
+      );
+    } finally {
+      cleanup(root);
+    }
+  });
+
+  it("stops walk-up at a .git worktree file boundary", () => {
+    const root = mkdtempSync(join(tmpdir(), "ai-loadout-git-file-"));
+    try {
+      mkdirSync(join(root, ".claude", "loadout"), { recursive: true });
+      writeIndex(
+        join(root, ".claude", "loadout"),
+        makeIndex([makeEntry({ id: "parent-rule" })]),
+      );
+      const wt = join(root, "worktree");
+      const sub = join(wt, "packages", "a");
+      mkdirSync(sub, { recursive: true });
+      writeFileSync(join(wt, ".git"), "gitdir: /some/repo/.git/worktrees/wt\n");
+
+      assert.equal(findProjectIndex(sub), null);
+    } finally {
+      cleanup(root);
+    }
   });
 });

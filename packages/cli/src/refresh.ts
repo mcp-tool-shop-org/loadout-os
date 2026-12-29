@@ -220,6 +220,7 @@ export function lockFilePathForKey(lockKey: string): string {
 function acquireOneLock(lockKey: string, deadline: number): { lockPath: string; fd: number } {
   const lockPath = lockFilePathForKey(lockKey);
   let acquiredFd: number | null = null;
+  let backoffMs = 5;
 
   while (Date.now() < deadline) {
     try {
@@ -254,7 +255,10 @@ function acquireOneLock(lockKey: string, deadline: number): { lockPath: string; 
         }
       }
       if (evicted) continue;
-      sleepSync(40);
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      sleepSync(Math.min(backoffMs, remaining));
+      backoffMs = Math.min(40, backoffMs * 2);
     }
   }
 

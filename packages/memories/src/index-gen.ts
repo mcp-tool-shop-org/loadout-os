@@ -5,13 +5,26 @@
  * from the parsed memory references and their topic files.
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import fs, { existsSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
-import { estimateTokens, parseFrontmatter } from "@mcptoolshop/ai-loadout";
+import { estimateTokens } from "@mcptoolshop/ai-loadout";
 import type { LoadoutEntry, Budget, Frontmatter, Priority } from "@mcptoolshop/ai-loadout";
 import { DEFAULT_TRIGGERS } from "@mcptoolshop/ai-loadout";
-import type { IdSource, MemoryAnalysis, MemoryIndex, MemoryRef } from "./types.js";
-import { extractKeywords, detectSubindex } from "./analyze.js";
+import type {
+  IdSource,
+  MemoryAnalysis,
+  MemoryFileSnapshot,
+  MemoryIndex,
+  MemoryRef,
+  MemoryStoreSnapshot,
+} from "./types.js";
+import {
+  extractKeywords,
+  classifySubindexFromMetadata,
+  frontmatterHooks,
+  snapshotFileKey,
+  snapshotRefKey,
+} from "./analyze.js";
 import { resolveRefPath } from "./paths.js";
 import { parseMemoryMd } from "./parser.js";
 
@@ -239,37 +252,94 @@ function parseRawMemoryIdSource(rawMemory: string): IdSource | undefined {
  *    mismatched `"title"` ids.
  * 4. Default: `"name"` in project mode (`opts.projectMode`), `"title"` otherwise (global / `--dest`).
  */
+/**
+ * Read `<store>/.loadout.json` using the cached snapshot when the file's
+ * presence/mtime/size has not changed since `analyzeMemoryMd`, avoiding
+ * redundant disk reads while still observing post-analysis config edits.
+ */
+export function readStoreConfig(
+  memoryFilePath: string,
+  snapshot?: MemoryStoreSnapshot,
+): Record<string, unknown> | null {
+  const storeDir = dirname(resolve(memoryFilePath));
+  const cfgPath = join(storeDir, ".loadout.json");
+  if (!existsSync(cfgPath)) {
+    if (snapshot) {
+      snapshot.storeConfig = null;
+      snapshot.storeConfigStat = null;
+    }
+    return null;
+  }
+  try {
+    const st = statSync(cfgPath);
+    if (
+      snapshot &&
+      snapshot.storeConfigStat &&
+      snapshot.storeConfigStat.mtimeMs === st.mtimeMs &&
+      snapshot.storeConfigStat.size === st.size
+    ) {
+      return snapshot.storeConfig;
+    }
+    let parsed: Record<string, unknown> | null = null;
+    try {
+      const raw = JSON.parse(fs.readFileSync(cfgPath, "utf-8"));
+      if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+        parsed = raw as Record<string, unknown>;
+      }
+    } catch {
+      parsed = null;
+    }
+    if (snapshot) {
+      snapshot.storeConfig = parsed;
+      snapshot.storeConfigStat = { mtimeMs: st.mtimeMs, size: st.size };
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
 export function resolveStoreIdSource(
   memoryFilePath: string,
   opts: { idSource?: IdSource; projectMode?: boolean } = {},
   rawMemoryOverride?: string,
+  snapshot?: MemoryStoreSnapshot,
 ): IdSource {
   if (opts.idSource === "title" || opts.idSource === "name") {
     return opts.idSource;
   }
 
-  const storeDir = dirname(resolve(memoryFilePath));
-  const cfgPath = join(storeDir, ".loadout.json");
-  if (existsSync(cfgPath)) {
-    try {
-      const cfg = JSON.parse(readFileSync(cfgPath, "utf-8")) as Record<string, unknown>;
-      const fromCfg = normalizeIdSource(cfg.idSource ?? cfg.id_source);
-      if (fromCfg) return fromCfg;
-    } catch {
-      // Ignore malformed optional store config
+  const cfg = readStoreConfig(memoryFilePath, snapshot);
+  if (cfg) {
+    const fromCfg = normalizeIdSource(cfg.idSource ?? cfg.id_source);
+    if (fromCfg) return fromCfg;
+  }
+
+  if (snapshot) {
+    const meta = snapshot.memoryFrontmatter?.metadata ?? snapshot.memoryMetadata;
+    const fromFm = normalizeIdSource(meta?.id_source ?? meta?.idSource);
+    if (fromFm) return fromFm;
+    const rawMemory = rawMemoryOverride ?? snapshot.memoryContent;
+    if (rawMemory) {
+      const fromRaw = parseRawMemoryIdSource(rawMemory);
+      if (fromRaw) return fromRaw;
     }
+    if (opts.projectMode !== true && snapshot.hasNamedSubindex) {
+      return "name";
+    }
+    return opts.projectMode ? "name" : "title";
   }
 
   let rawMemory = rawMemoryOverride;
   if (rawMemory === undefined) {
     try {
-      rawMemory = readFileSync(memoryFilePath, "utf-8");
+      rawMemory = fs.readFileSync(memoryFilePath, "utf-8");
     } catch {
       rawMemory = "";
     }
   }
   if (rawMemory) {
-    const { frontmatter } = parseFrontmatter(rawMemory);
+    const { frontmatter } = frontmatterHooks.parseFrontmatter(rawMemory);
     const meta = frontmatter?.metadata;
     const fromFm = normalizeIdSource(meta?.id_source ?? meta?.idSource);
     if (fromFm) return fromFm;
@@ -307,13 +377,38 @@ export function generateIndex(
 ): MemoryIndex {
   const fileDir = dirname(resolve(analysis.filePath));
   const parentDir = dirname(fileDir);
-  const effectiveIdSource = resolveStoreIdSource(analysis.filePath, opts);
+  const snapshot = analysis.snapshot;
+  const effectiveIdSource = resolveStoreIdSource(
+    analysis.filePath,
+    opts,
+    undefined,
+    snapshot,
+  );
   const entries: LoadoutEntry[] = [];
   const seenStorePaths = new Set<string>();
 
   for (const ref of analysis.refs) {
-    // Try relative to MEMORY.md, then relative to parent
-    const fullPath = resolveRefPath(ref.path, fileDir, parentDir);
+    let fileSnap: MemoryFileSnapshot | undefined;
+    let fullPath: string | null = null;
+
+    if (snapshot) {
+      const mappedKey =
+        snapshot.refToFileKey[snapshotRefKey(ref.path, ref.subindexPath)] ??
+        snapshot.refToFileKey[ref.path];
+      if (mappedKey && snapshot.files[mappedKey]) {
+        fileSnap = snapshot.files[mappedKey];
+        fullPath = fileSnap.resolvedPath;
+      }
+    }
+
+    if (!fullPath) {
+      // Fallback for callers that construct MemoryAnalysis without snapshot
+      fullPath = resolveRefPath(ref.path, fileDir, parentDir);
+      if (fullPath && snapshot) {
+        fileSnap = snapshot.files[snapshotFileKey(fullPath)];
+      }
+    }
+
     if (!fullPath) {
       if (!analysis.missingFiles.includes(ref.path)) {
         analysis.missingFiles.push(ref.path);
@@ -343,21 +438,52 @@ export function generateIndex(
     }
     seenStorePaths.add(storePathKey);
 
-    const content = readFileSync(fullPath, "utf-8");
+    let content: string;
+    let frontmatter: Frontmatter | null;
+    let explicitId: string | undefined;
+    let explicitPriority: Priority | undefined;
+    let tokensEst: number;
 
-    // Never emit a sub-index file itself as an entry in index.json
-    if (detectSubindex(ref.path, content).isSubindex) {
-      continue;
+    if (fileSnap) {
+      // Single-pass reuse: zero disk read and zero frontmatter re-parse
+      if (classifySubindexFromMetadata(ref.path, fileSnap.metadata).isSubindex) {
+        continue;
+      }
+      content = fileSnap.content;
+      frontmatter = fileSnap.frontmatter;
+      explicitId = fileSnap.explicitId;
+      explicitPriority = fileSnap.explicitPriority;
+      tokensEst = fileSnap.tokensEst;
+    } else {
+      content = fs.readFileSync(fullPath, "utf-8");
+      const parsed = frontmatterHooks.parseFrontmatter(content);
+      // Never emit a sub-index file itself as an entry in index.json
+      if (classifySubindexFromMetadata(ref.path, parsed.metadata).isSubindex) {
+        continue;
+      }
+      frontmatter = parsed.frontmatter;
+      explicitId = parsed.explicitId;
+      explicitPriority = parsed.explicitPriority;
+      tokensEst = estimateTokens(content);
     }
-
-    const { frontmatter } = parseFrontmatter(content);
 
     if (frontmatter) {
       // Frontmatter is source of truth
-      entries.push(entryFromFrontmatter(frontmatter, ref, content, storePath, effectiveIdSource));
+      entries.push(
+        entryFromFrontmatter(
+          frontmatter,
+          ref,
+          content,
+          storePath,
+          effectiveIdSource,
+          explicitId,
+          explicitPriority,
+          tokensEst,
+        ),
+      );
     } else {
       // Auto-generate from name + content + file-stem
-      entries.push(entryFromContent(ref, content, storePath));
+      entries.push(entryFromContent(ref, content, storePath, tokensEst));
     }
   }
 
@@ -448,13 +574,16 @@ function entryFromFrontmatter(
   content: string,
   storePath: string,
   idSource: IdSource,
+  parsedExplicitId?: string,
+  parsedExplicitPriority?: Priority,
+  cachedTokensEst?: number,
 ): LoadoutEntry {
   const lines = content.split("\n").length;
 
   // #19: an explicit frontmatter `id:` (top-level or `metadata.id` fallback)
   // always wins over both idSource values.
   // Otherwise, use `nameToId(ref.name)` when idSource === "title", and `fm.id` (from `name:`) when idSource === "name".
-  const explicitId = readExplicitId(content);
+  const explicitId = parsedExplicitId;
   const id = explicitId
     ? explicitId
     : idSource === "title"
@@ -475,7 +604,7 @@ function entryFromFrontmatter(
   // Amendment 4 (Archive = manual) & #19: entries listed in a sub-index whose frontmatter
   // sets `metadata.loadout_default_priority: manual` get `priority: "manual"` unless
   // the topic file's own frontmatter explicitly sets `priority:` (top-level or `metadata.priority`).
-  const explicitPriority = readExplicitPriority(content);
+  const explicitPriority = parsedExplicitPriority;
   let priority: Priority = explicitPriority ?? fm.priority;
   if (ref.defaultPriority && !explicitPriority) {
     priority = ref.defaultPriority;
@@ -493,7 +622,7 @@ function entryFromFrontmatter(
     priority,
     summary: truncateSummary(rawSummary),
     triggers: fm.triggers,
-    tokens_est: estimateTokens(content),
+    tokens_est: cachedTokensEst ?? estimateTokens(content),
     lines,
     ...(fm.metadata && Object.keys(fm.metadata).length > 0 ? { metadata: fm.metadata } : {}),
     ...(ref.subindex ? { subindex: true } : {}),
@@ -511,6 +640,7 @@ function entryFromContent(
   ref: MemoryRef,
   content: string,
   storePath: string,
+  cachedTokensEst?: number,
 ): LoadoutEntry {
   const id = nameToId(ref.name);
   const keywords = extractKeywords(ref.name, content, storePath);
@@ -528,7 +658,7 @@ function entryFromContent(
       ? truncateSummary(ref.description)
       : `Memory: ${ref.name}`,
     triggers: { ...DEFAULT_TRIGGERS },
-    tokens_est: estimateTokens(content),
+    tokens_est: cachedTokensEst ?? estimateTokens(content),
     lines,
     ...(ref.subindex ? { subindex: true } : {}),
   };

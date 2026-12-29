@@ -10,34 +10,51 @@
  * but references use project-root-relative paths like "memory/foo.md").
  */
 
-import { readFileSync, existsSync, readdirSync, statSync } from "node:fs";
+import fs, { existsSync, readdirSync, statSync } from "node:fs";
 import { join, dirname, relative, extname, basename, resolve } from "node:path";
 import { estimateTokens, parseFrontmatter } from "@mcptoolshop/ai-loadout";
 import type { Priority } from "@mcptoolshop/ai-loadout";
 import { parseMemoryMd } from "./parser.js";
 import { resolveRefPath } from "./paths.js";
-import type { MemoryAnalysis, MemoryRef, Diagnostic } from "./types.js";
+import type {
+  MemoryAnalysis,
+  MemoryFileSnapshot,
+  MemoryRef,
+  MemoryStoreSnapshot,
+  Diagnostic,
+} from "./types.js";
 
 const VALID_PRIORITIES = new Set<string>(["core", "domain", "manual"]);
 
 /**
- * Determine whether a referenced file is a sub-index rather than a topic entry:
- * 1. Its basename matches `index-*.md`, OR
- * 2. Its frontmatter carries `metadata.loadout_role === "subindex"`.
- * Also returns the sub-index's `defaultPriority` if specified via
- * `metadata.loadout_default_priority` or if the file is `index-archive.md`.
+ * Shared frontmatter parser hook object so callers/tests can observe parse counts
+ * across the analyze → generate → validate single-pass pipeline without global counters.
  */
-export function detectSubindex(
+export const frontmatterHooks = {
+  parseFrontmatter,
+};
+
+/** Canonical key for indexing resolved topic file snapshots. */
+export function snapshotFileKey(resolvedPath: string): string {
+  const abs = resolve(resolvedPath);
+  return process.platform === "win32" ? abs.toLowerCase() : abs;
+}
+
+/** Lookup key mapping a `MemoryRef` to its resolved snapshot key. */
+export function snapshotRefKey(refPath: string, subindexPath?: string): string {
+  return subindexPath ? `${subindexPath}::${refPath}` : refPath;
+}
+
+/**
+ * Classify whether a file is a sub-index using already-parsed frontmatter metadata
+ * (avoids re-parsing frontmatter when the caller already parsed it once).
+ */
+export function classifySubindexFromMetadata(
   refPath: string,
-  content: string,
+  metadata: Record<string, string | number | boolean>,
 ): { isSubindex: boolean; defaultPriority?: Priority } {
   const base = basename(refPath).toLowerCase();
   const isNamedSubindex = /^index-.+\.md$/i.test(base);
-  // #14: read the always-present `metadata` field (not `frontmatter?.metadata`)
-  // so a sub-index file whose frontmatter carries ONLY `loadout_role: subindex`
-  // (no `name:`/`id:`) is still detected — parseFrontmatter returns
-  // `frontmatter: null` in that case, which would otherwise hide the opt-in.
-  const { metadata } = parseFrontmatter(content);
   const role = metadata.loadout_role;
   const isRoleSubindex = role === "subindex";
 
@@ -57,12 +74,33 @@ export function detectSubindex(
 }
 
 /**
+ * Determine whether a referenced file is a sub-index rather than a topic entry:
+ * 1. Its basename matches `index-*.md`, OR
+ * 2. Its frontmatter carries `metadata.loadout_role === "subindex"`.
+ * Also returns the sub-index's `defaultPriority` if specified via
+ * `metadata.loadout_default_priority` or if the file is `index-archive.md`.
+ */
+export function detectSubindex(
+  refPath: string,
+  content: string,
+): { isSubindex: boolean; defaultPriority?: Priority } {
+  // #14: read the always-present `metadata` field (not `frontmatter?.metadata`)
+  // so a sub-index file whose frontmatter carries ONLY `loadout_role: subindex`
+  // (no `name:`/`id:`) is still detected — parseFrontmatter returns
+  // `frontmatter: null` in that case, which would otherwise hide the opt-in.
+  const { metadata } = frontmatterHooks.parseFrontmatter(content);
+  return classifySubindexFromMetadata(refPath, metadata);
+}
+
+/**
  * Analyze a MEMORY.md file and its referenced topic files (including sub-indexes).
+ * Captures a shared in-memory snapshot of MEMORY.md and every resolved topic file so
+ * downstream `generateIndex` and `validateMemory` avoid re-reading or re-parsing files.
  */
 export function analyzeMemoryMd(filePath: string): MemoryAnalysis {
   let content: string;
   try {
-    content = readFileSync(filePath, "utf-8");
+    content = fs.readFileSync(filePath, "utf-8");
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     throw new Error(`Cannot read MEMORY.md at ${filePath}: ${msg}`);
@@ -71,6 +109,30 @@ export function analyzeMemoryMd(filePath: string): MemoryAnalysis {
   const fileDir = dirname(resolve(filePath));
   const parentDir = dirname(fileDir);
   const { sections, refs: topRefs } = parseMemoryMd(content);
+  const parsedMemory = frontmatterHooks.parseFrontmatter(content);
+  const hasNamedSubindex = topRefs.some((ref) =>
+    /^index-.+\.md$/i.test(basename(ref.path)),
+  );
+
+  // Read optional <store>/.loadout.json once for the entire refresh pipeline
+  let storeConfig: Record<string, unknown> | null = null;
+  let storeConfigStat: { mtimeMs: number; size: number } | null = null;
+  const cfgPath = join(fileDir, ".loadout.json");
+  if (existsSync(cfgPath)) {
+    try {
+      const st = statSync(cfgPath);
+      storeConfigStat = { mtimeMs: st.mtimeMs, size: st.size };
+      const parsedCfg = JSON.parse(fs.readFileSync(cfgPath, "utf-8"));
+      if (parsedCfg && typeof parsedCfg === "object" && !Array.isArray(parsedCfg)) {
+        storeConfig = parsedCfg as Record<string, unknown>;
+      }
+    } catch {
+      // Ignore malformed optional store config
+    }
+  }
+
+  const snapshotFiles: Record<string, MemoryFileSnapshot> = {};
+  const refToFileKey: Record<string, string> = {};
 
   const inlineTokens = estimateTokens(content);
 
@@ -133,16 +195,41 @@ export function analyzeMemoryMd(filePath: string): MemoryAnalysis {
       referencedBasenames.add(relResolved);
       referencedBasenames.add(basename(resolved));
 
-      let refContent: string;
-      try {
-        refContent = readFileSync(resolved, "utf-8");
-      } catch {
-        expandedRefs.push(effectiveRef);
-        recordMissing(effectiveRef, sourceLabel);
-        continue;
+      const fileKey = snapshotFileKey(resolved);
+      let fileSnap = snapshotFiles[fileKey];
+      if (!fileSnap) {
+        let refContent: string;
+        try {
+          refContent = fs.readFileSync(resolved, "utf-8");
+        } catch {
+          expandedRefs.push(effectiveRef);
+          recordMissing(effectiveRef, sourceLabel);
+          continue;
+        }
+        const parsed = frontmatterHooks.parseFrontmatter(refContent);
+        const subCheck = classifySubindexFromMetadata(ref.path, parsed.metadata);
+        fileSnap = {
+          resolvedPath: resolved,
+          content: refContent,
+          frontmatter: parsed.frontmatter,
+          metadata: parsed.metadata,
+          isSubindex: subCheck.isSubindex,
+          defaultPriority: subCheck.defaultPriority,
+          explicitId: parsed.explicitId,
+          explicitPriority: parsed.explicitPriority,
+          tokensEst: estimateTokens(refContent),
+        };
+        snapshotFiles[fileKey] = fileSnap;
       }
 
-      const subCheck = detectSubindex(ref.path, refContent);
+      // Record both scoped and bare lookup keys so generateIndex/validateMemory
+      // resolve directly to the captured snapshot without re-reading disk.
+      refToFileKey[snapshotRefKey(ref.path, subindexPathLabel)] = fileKey;
+      if (refToFileKey[ref.path] === undefined) {
+        refToFileKey[ref.path] = fileKey;
+      }
+
+      const subCheck = classifySubindexFromMetadata(ref.path, fileSnap.metadata);
       if (subCheck.isSubindex) {
         const canonicalSub = resolve(resolved);
         if (activeIndexStack.has(canonicalSub)) {
@@ -172,7 +259,7 @@ export function analyzeMemoryMd(filePath: string): MemoryAnalysis {
 
         const subDir = dirname(resolved);
         const subParent = dirname(subDir);
-        const { refs: subRefs } = parseMemoryMd(refContent);
+        const { refs: subRefs } = parseMemoryMd(fileSnap.content);
         subindexEntryCounts[subLabel] = subRefs.length;
 
         const nextDefaultPriority = subCheck.defaultPriority ?? inheritedDefaultPriority;
@@ -192,7 +279,7 @@ export function analyzeMemoryMd(filePath: string): MemoryAnalysis {
         }
       } else {
         expandedRefs.push(effectiveRef);
-        topicTokens += estimateTokens(refContent);
+        topicTokens += fileSnap.tokensEst;
       }
     }
   };
@@ -227,7 +314,18 @@ export function analyzeMemoryMd(filePath: string): MemoryAnalysis {
     }
   }
 
-  return {
+  const snapshot: MemoryStoreSnapshot = {
+    memoryContent: content,
+    memoryFrontmatter: parsedMemory.frontmatter,
+    memoryMetadata: parsedMemory.metadata,
+    hasNamedSubindex,
+    storeConfig,
+    storeConfigStat,
+    files: snapshotFiles,
+    refToFileKey,
+  };
+
+  const result: MemoryAnalysis = {
     filePath,
     sections,
     refs: expandedRefs,
@@ -240,6 +338,15 @@ export function analyzeMemoryMd(filePath: string): MemoryAnalysis {
     inlineTokens,
     topicTokens,
   };
+  // Attach non-enumerably so JSON.stringify(analysis) stays compact while
+  // generateIndex / validateMemory reuse the single-pass snapshot directly.
+  Object.defineProperty(result, "snapshot", {
+    value: snapshot,
+    enumerable: false,
+    configurable: true,
+    writable: true,
+  });
+  return result;
 }
 
 /** FT-MR3: build the structured Diagnostic for an orphan topic file. */

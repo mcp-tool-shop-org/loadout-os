@@ -20,8 +20,8 @@
 //   • AI_LOADOUT_PROJECT_INDEX=<path>  → explicit project index.json path
 // Latency budget: < 500 ms cold. Never blocks.
 
-import { readFileSync, appendFileSync, existsSync, mkdirSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { readFileSync, appendFileSync, existsSync, mkdirSync, realpathSync } from 'node:fs';
+import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import { homedir } from 'node:os';
 
 if (process.env.AI_LOADOUT_HOOK === 'off') {
@@ -35,6 +35,7 @@ const USAGE_PATH = resolve(GLOBAL_DIR, 'usage.jsonl');
 const MAX_ENTRIES = 5;
 const FAIR_SHARE_PER_LAYER = 3;
 const MAX_LINE_CHARS = 180;
+const MAX_PATH_CHARS = 150;
 // Minimum match score for a DOMAIN entry to be injected. Core entries (score 1.0)
 // always pass. Re-calibrated 2026-06-16 for the NEW recall-aware scoring in the
 // inlined kernel matcher: score = max(coverage, matched/ABSOLUTE_K=5) + patternBonus.
@@ -81,20 +82,64 @@ function isSubindexEntry(entry) {
   return false;
 }
 
+function sanitizeField(s) {
+  if (s === null || s === undefined) return '';
+  return String(s)
+    .replace(/[\r\n\x00-\x1f\x7f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isSafeProjectPath(rawPath, projectRoot) {
+  if (typeof rawPath !== 'string') return false;
+  if (/[\r\n\x00-\x1f\x7f]/.test(rawPath)) return false;
+  const p = rawPath.trim();
+  if (!p || p.length > MAX_PATH_CHARS) return false;
+  if (p === '~' || p.startsWith('~/') || p.startsWith('~\\')) return false;
+  if (isAbsolute(p) || p.startsWith('/') || p.startsWith('\\') || /^[a-zA-Z]:/.test(p)) {
+    return false;
+  }
+
+  let canonicalRoot;
+  try {
+    canonicalRoot = existsSync(projectRoot) ? realpathSync(projectRoot) : resolve(projectRoot);
+  } catch {
+    canonicalRoot = resolve(projectRoot);
+  }
+
+  const resolvedTarget = resolve(canonicalRoot, p);
+  const rel = relative(canonicalRoot, resolvedTarget);
+  if (!rel || rel === '.' || rel.startsWith('..') || isAbsolute(rel)) {
+    return false;
+  }
+
+  if (existsSync(resolvedTarget)) {
+    try {
+      const realTarget = realpathSync(resolvedTarget);
+      const realRel = relative(canonicalRoot, realTarget);
+      if (!realRel || realRel === '.' || realRel.startsWith('..') || isAbsolute(realRel)) {
+        return false;
+      }
+    } catch {
+      return false;
+    }
+  }
+
+  return true;
+}
+
 function formatPointerLine(r) {
-  const id  = r.entry.id || '(unnamed)';
-  const sum = r.entry.summary || '';
-  const pth = r.entry.path || '';
-  // Issue #13: clipping the WHOLE line at MAX_LINE_CHARS could truncate the
-  // " → <path>" suffix away entirely when id/summary ran long — the pointer
-  // then carries no path for the agent to open. Clip only the "- id — summary"
-  // PREFIX down to whatever budget is left after the suffix, so the file path
-  // always survives whole (unless the suffix alone already exceeds
-  // MAX_LINE_CHARS, in which case the suffix is kept whole and the line is
-  // allowed to exceed the cap rather than truncate the path).
+  const id  = sanitizeField(r.entry.id) || '(unnamed)';
+  const sum = sanitizeField(r.entry.summary);
+  const pth = sanitizeField(r.entry.path);
+  // Issue #13 + 6c07ee10: sanitize control chars, keep the " → <path>" suffix
+  // intact when within budget, and enforce MAX_LINE_CHARS as a hard ceiling.
   const suffix = pth ? ` → ${pth}` : '';
   const prefix = `- ${id} — ${sum}`;
-  const prefixBudget = Math.max(0, MAX_LINE_CHARS - suffix.length);
+  if (suffix.length >= MAX_LINE_CHARS) {
+    return clip(suffix.trimStart(), MAX_LINE_CHARS);
+  }
+  const prefixBudget = MAX_LINE_CHARS - suffix.length;
   return clip(prefix, prefixBudget) + suffix;
 }
 
@@ -250,9 +295,25 @@ async function main() {
 
   const index = resolved.merged;
   const provenance = index.provenance || {};
+  const projectLayer = resolved.layers.find(l => l.name === 'project');
+  let projectRoot = resolve(startCwd);
+  if (projectLayer && projectLayer.path) {
+    const normLayerPath = projectLayer.path.replace(/\\/g, '/');
+    if (normLayerPath.endsWith('/.claude/loadout/index.json')) {
+      projectRoot = dirname(dirname(dirname(projectLayer.path)));
+    } else {
+      projectRoot = dirname(projectLayer.path);
+    }
+  }
 
   let results;
-  try { results = matchLoadout(prompt, index); } catch { debug('silent: matchLoadout threw'); safeExit(0); return; }
+  try {
+    results = DEBUG
+      ? matchLoadout(prompt, index)
+      : matchLoadout(prompt, index, { minScore: HOOK_MIN_SCORE });
+  } catch { debug('silent: matchLoadout threw'); safeExit(0); return; }
+
+  const getLayer = (r) => (provenance[r.entry.id] === 'project' ? 'project' : 'global');
 
   // F-20: exclude manual entries AND entries injected in full at session-start (e.g. BOARD.md)
   // so session-start boards do not consume one of the 5 UserPromptSubmit slots on every prompt.
@@ -260,7 +321,15 @@ async function main() {
     r => r && r.entry && r.entry.priority !== 'manual' && !isSessionStartInjected(r.entry)
   );
   const aboveFloor = eligible.filter(r => r.score >= HOOK_MIN_SCORE);
-  const top = selectTopEntries(aboveFloor, provenance);
+  const validated = aboveFloor.filter(r => {
+    if (getLayer(r) !== 'project') return true;
+    if (!isSafeProjectPath(r.entry.path, projectRoot)) {
+      debug(`skipped project entry '${sanitizeField(r.entry.id)}' with invalid or out-of-root path`);
+      return false;
+    }
+    return true;
+  });
+  const top = selectTopEntries(validated, provenance);
 
   if (top.length === 0) {
     if (DEBUG) {
@@ -270,7 +339,6 @@ async function main() {
     safeExit(0); return;
   }
 
-  const getLayer = (r) => (provenance[r.entry.id] === 'project' ? 'project' : 'global');
   const globalTop = top.filter(r => getLayer(r) === 'global');
   const projectTop = top.filter(r => getLayer(r) === 'project');
 

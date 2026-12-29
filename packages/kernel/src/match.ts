@@ -77,6 +77,46 @@ function tokenize(text: string): Set<string> {
   );
 }
 
+// ── Pre-split caches for multi-word keywords & underscore patterns ──
+const MAX_SPLIT_CACHE = 4096;
+const MULTI_KEYWORD_CACHE = new Map<string, string[]>();
+const PATTERN_PARTS_CACHE = new Map<string, string[]>();
+
+/**
+ * Fast ASCII check for single-token keywords (no `-`, no ASCII whitespace <= 32,
+ * no non-ASCII characters >= 127 that could match `\s`). When true, `kw.split(/[\s-]+/)`
+ * is guaranteed to be `[kw]`, avoiding regex execution and array allocation.
+ */
+function isSingleTokenKeyword(kw: string): boolean {
+  for (let i = 0; i < kw.length; i++) {
+    const c = kw.charCodeAt(i);
+    if (c === 45 || c <= 32 || c >= 127) return false;
+  }
+  return true;
+}
+
+function getKeywordWords(kw: string): string[] {
+  let words = MULTI_KEYWORD_CACHE.get(kw);
+  if (words !== undefined) return words;
+  words = kw.split(/[\s-]+/);
+  if (MULTI_KEYWORD_CACHE.size >= MAX_SPLIT_CACHE) {
+    MULTI_KEYWORD_CACHE.clear();
+  }
+  MULTI_KEYWORD_CACHE.set(kw, words);
+  return words;
+}
+
+function getPatternWords(pattern: string): string[] {
+  let words = PATTERN_PARTS_CACHE.get(pattern);
+  if (words !== undefined) return words;
+  words = pattern.split("_");
+  if (PATTERN_PARTS_CACHE.size >= MAX_SPLIT_CACHE) {
+    PATTERN_PARTS_CACHE.clear();
+  }
+  PATTERN_PARTS_CACHE.set(pattern, words);
+  return words;
+}
+
 // ── Score a single entry against task tokens ───────────────────
 function scoreEntry(
   entry: LoadoutEntry,
@@ -101,20 +141,46 @@ function scoreEntry(
   const matchedKeywords: string[] = [];
   const matchedPatterns: string[] = [];
 
-  // Keyword matching: each keyword hit contributes to the score
-  for (const kw of entry.keywords) {
-    // Multi-word keywords: check if all words are present
-    const kwWords = kw.split(/[\s-]+/);
-    if (kwWords.every((w) => taskTokens.has(w))) {
-      matchedKeywords.push(kw);
+  // Keyword matching: fast path for single-word keywords (zero regex/array alloc);
+  // cached split for multi-word / hyphenated keywords.
+  const keywords = entry.keywords;
+  for (let i = 0; i < keywords.length; i++) {
+    const kw = keywords[i];
+    if (isSingleTokenKeyword(kw)) {
+      if (taskTokens.has(kw)) {
+        matchedKeywords.push(kw);
+      }
+    } else {
+      const kwWords = getKeywordWords(kw);
+      let allPresent = true;
+      for (let j = 0; j < kwWords.length; j++) {
+        if (!taskTokens.has(kwWords[j])) {
+          allPresent = false;
+          break;
+        }
+      }
+      if (allPresent) {
+        matchedKeywords.push(kw);
+      }
     }
   }
 
-  // Pattern matching: check if any pattern name words appear in the task
-  for (const pattern of entry.patterns) {
-    const patternWords = pattern.split("_");
-    if (patternWords.some((w) => taskTokens.has(w))) {
-      matchedPatterns.push(pattern);
+  // Pattern matching: fast path when no underscore; cached split otherwise.
+  const patterns = entry.patterns;
+  for (let i = 0; i < patterns.length; i++) {
+    const pattern = patterns[i];
+    if (pattern.indexOf("_") === -1) {
+      if (taskTokens.has(pattern)) {
+        matchedPatterns.push(pattern);
+      }
+    } else {
+      const patternWords = getPatternWords(pattern);
+      for (let j = 0; j < patternWords.length; j++) {
+        if (taskTokens.has(patternWords[j])) {
+          matchedPatterns.push(pattern);
+          break;
+        }
+      }
     }
   }
 

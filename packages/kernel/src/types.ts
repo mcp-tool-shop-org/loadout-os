@@ -122,7 +122,7 @@ export interface UsageEvent {
 export interface MergeConflict {
   entryId: string;
   layers: string[];       // which layers define this entry
-  resolution: "override" | "error";
+  resolution: "override" | "blocked" | "error";
 }
 
 export interface MergedIndex extends LoadoutIndex {

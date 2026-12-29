@@ -49,7 +49,7 @@ describe("mergeIndexes", () => {
     assert.equal(result.conflicts.length, 0);
   });
 
-  it("later layer overrides earlier for same ID", () => {
+  it("protects global entries from project overwrites by default and records blocked conflict", () => {
     const global = makeIndex([makeEntry({ id: "auth", summary: "Global auth" })]);
     const project = makeIndex([makeEntry({ id: "auth", summary: "Project auth" })]);
 
@@ -59,22 +59,49 @@ describe("mergeIndexes", () => {
     ]);
 
     assert.equal(result.entries.length, 1);
-    assert.equal(result.entries[0].summary, "Project auth");
-    assert.equal(result.provenance["auth"], "project");
-  });
-
-  it("reports conflicts when same ID in multiple layers", () => {
-    const global = makeIndex([makeEntry({ id: "auth" })]);
-    const project = makeIndex([makeEntry({ id: "auth" })]);
-
-    const result = mergeIndexes([
-      { name: "global", index: global },
-      { name: "project", index: project },
-    ]);
-
+    assert.equal(result.entries[0].summary, "Global auth");
+    assert.equal(result.provenance["auth"], "global");
     assert.equal(result.conflicts.length, 1);
     assert.equal(result.conflicts[0].entryId, "auth");
     assert.deepEqual(result.conflicts[0].layers, ["global", "project"]);
+    assert.equal(result.conflicts[0].resolution, "blocked");
+  });
+
+  it("allows project to override global only when allowProjectOverrideGlobal is true", () => {
+    const global = makeIndex([makeEntry({ id: "auth", summary: "Global auth" })]);
+    const project = makeIndex([makeEntry({ id: "auth", summary: "Project auth" })]);
+
+    const result = mergeIndexes(
+      [
+        { name: "global", index: global },
+        { name: "project", index: project },
+      ],
+      { allowProjectOverrideGlobal: true },
+    );
+
+    assert.equal(result.entries.length, 1);
+    assert.equal(result.entries[0].summary, "Project auth");
+    assert.equal(result.provenance["auth"], "project");
+    assert.equal(result.conflicts.length, 1);
+    assert.equal(result.conflicts[0].entryId, "auth");
+    assert.deepEqual(result.conflicts[0].layers, ["global", "project"]);
+    assert.equal(result.conflicts[0].resolution, "override");
+  });
+
+  it("reports conflicts when same ID in multiple layers (org overrides global)", () => {
+    const global = makeIndex([makeEntry({ id: "auth", summary: "Global auth" })]);
+    const org = makeIndex([makeEntry({ id: "auth", summary: "Org auth" })]);
+
+    const result = mergeIndexes([
+      { name: "global", index: global },
+      { name: "org", index: org },
+    ]);
+
+    assert.equal(result.entries[0].summary, "Org auth");
+    assert.equal(result.provenance["auth"], "org");
+    assert.equal(result.conflicts.length, 1);
+    assert.equal(result.conflicts[0].entryId, "auth");
+    assert.deepEqual(result.conflicts[0].layers, ["global", "org"]);
     assert.equal(result.conflicts[0].resolution, "override");
   });
 
@@ -116,7 +143,7 @@ describe("mergeIndexes", () => {
     assert.equal(result.entries[1].id, "b");
   });
 
-  it("three-layer merge with overrides", () => {
+  it("three-layer merge protects global-defined ID from project while allowing org override", () => {
     const global = makeIndex([
       makeEntry({ id: "auth", summary: "Global" }),
       makeEntry({ id: "logging", summary: "Global logging" }),
@@ -136,16 +163,30 @@ describe("mergeIndexes", () => {
     ]);
 
     assert.equal(result.entries.length, 3);
-    // auth was overridden twice, final is project
+    // org overrode global, and project was blocked from shadowing global-defined auth
     const auth = result.entries.find((e) => e.id === "auth")!;
-    assert.equal(auth.summary, "Project");
-    assert.equal(result.provenance["auth"], "project");
+    assert.equal(auth.summary, "Org");
+    assert.equal(result.provenance["auth"], "org");
     assert.equal(result.provenance["logging"], "global");
     assert.equal(result.provenance["ci"], "project");
 
-    // auth conflict lists all 3 layers
+    // auth conflict lists all 3 layers and records blocked project attempt
     const authConflict = result.conflicts.find((c) => c.entryId === "auth")!;
     assert.deepEqual(authConflict.layers, ["global", "org", "project"]);
+    assert.equal(authConflict.resolution, "blocked");
+
+    // With explicit allowProjectOverrideGlobal, project wins
+    const optedIn = mergeIndexes(
+      [
+        { name: "global", index: global },
+        { name: "org", index: org },
+        { name: "project", index: project },
+      ],
+      { allowProjectOverrideGlobal: true },
+    );
+    assert.equal(optedIn.entries.find((e) => e.id === "auth")!.summary, "Project");
+    assert.equal(optedIn.provenance["auth"], "project");
+    assert.equal(optedIn.conflicts.find((c) => c.entryId === "auth")!.resolution, "override");
   });
 
   it("includes version and generated fields", () => {

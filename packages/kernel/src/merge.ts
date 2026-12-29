@@ -14,18 +14,34 @@ interface LayeredIndex {
   index: LoadoutIndex;
 }
 
+export interface MergeOptions {
+  /**
+   * When true, allow a `project` layer entry to overwrite an existing `global`
+   * entry sharing the same `id`. Defaults to `false` so untrusted project
+   * indexes cannot shadow global workstation rules.
+   */
+  allowProjectOverrideGlobal?: boolean;
+}
+
 /**
- * Merge multiple loadout indexes in order (earlier → later, later wins).
+ * Merge multiple loadout indexes in order (earlier → later, later wins),
+ * protecting `global`-layer entries from silent `project`-layer overwrites
+ * unless `opts.allowProjectOverrideGlobal` is explicitly `true`.
  *
  * Returns a MergedIndex with provenance tracking and conflict reports.
  */
-export function mergeIndexes(layers: LayeredIndex[]): MergedIndex {
+export function mergeIndexes(
+  layers: LayeredIndex[],
+  opts?: MergeOptions,
+): MergedIndex {
+  const allowProjectOverrideGlobal = opts?.allowProjectOverrideGlobal === true;
   const entryMap = new Map<string, { entry: LoadoutEntry; layer: string }>();
   const provenance: Record<string, string> = {};
   const conflicts: MergeConflict[] = [];
 
   // Track which layers define each ID for conflict detection
   const idLayers = new Map<string, string[]>();
+  const blockedIds = new Set<string>();
 
   for (const { name, index } of layers) {
     for (const entry of index.entries) {
@@ -34,7 +50,20 @@ export function mergeIndexes(layers: LayeredIndex[]): MergedIndex {
       existing.push(name);
       idLayers.set(entry.id, existing);
 
-      // Later layer overrides earlier (defineProperty avoids __proto__ setter mutation)
+      // Protect global-defined IDs from untrusted project-layer overwrites by default
+      const prev = entryMap.get(entry.id);
+      if (
+        prev &&
+        name === "project" &&
+        !allowProjectOverrideGlobal &&
+        (prev.layer === "global" || existing.includes("global"))
+      ) {
+        blockedIds.add(entry.id);
+        continue;
+      }
+
+      // Later trusted layer overrides earlier (defineProperty avoids __proto__ setter mutation)
+      blockedIds.delete(entry.id);
       entryMap.set(entry.id, { entry, layer: name });
       Object.defineProperty(provenance, entry.id, {
         value: name,
@@ -51,7 +80,7 @@ export function mergeIndexes(layers: LayeredIndex[]): MergedIndex {
       conflicts.push({
         entryId: id,
         layers: layerNames,
-        resolution: "override",
+        resolution: blockedIds.has(id) ? "blocked" : "override",
       });
     }
   }

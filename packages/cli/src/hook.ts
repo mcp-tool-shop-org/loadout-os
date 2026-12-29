@@ -6,14 +6,14 @@
  */
 
 import { spawnSync } from "node:child_process";
-import {
+import fs, {
   existsSync,
   mkdtempSync,
   mkdirSync,
   copyFileSync,
   rmSync,
-  readFileSync,
   readdirSync,
+  realpathSync,
   statSync,
 } from "node:fs";
 import { join, resolve, dirname, basename } from "node:path";
@@ -22,12 +22,47 @@ import { tmpdir, homedir } from "node:os";
 import {
   findProjectIndex,
   parseFrontmatter,
-  type LoadoutEntry,
   type LoadoutIndex,
 } from "@mcptoolshop/ai-loadout";
 
 import { BOLD, DIM, RESET, YELLOW, CYAN, log, ok, warn, info } from "./console.js";
 import { runRefresh, projectDest } from "./refresh.js";
+import {
+  DEFAULT_BOARD_MAX_LINES,
+  DEFAULT_BOARD_MAX_BYTES,
+  DEFAULT_PRECOMPACT_STALE_MIN,
+  writeUtf8Stdout,
+  readHookStdin,
+  normalizeHookPath,
+  isPathInsideDir,
+  resolveCanonicalPath,
+  isCanonicalPathInsideRoots,
+  clampBoardLimit,
+  parsePostToolUsePayload,
+  resolvePostWriteContext,
+  runUserPromptSubmitFast,
+  type SessionStartOptions,
+  type SessionStartResult,
+  type PostWriteOptions,
+  type PostWriteResult,
+} from "./hook-fast.js";
+
+export {
+  DEFAULT_BOARD_MAX_LINES,
+  DEFAULT_BOARD_MAX_BYTES,
+  DEFAULT_PRECOMPACT_STALE_MIN,
+  writeUtf8Stdout,
+  readHookStdin,
+  normalizeHookPath,
+  isPathInsideDir,
+  parsePostToolUsePayload,
+};
+export type {
+  SessionStartOptions,
+  SessionStartResult,
+  PostWriteOptions,
+  PostWriteResult,
+};
 
 export interface HookTestOptions {
   prompt: string;
@@ -60,27 +95,6 @@ const DEFAULT_PROMPT =
  */
 export function defaultHookPath(repoRoot: string = process.cwd()): string {
   return resolve(repoRoot, "apps", "hook", "dist", "loadout-hook.mjs");
-}
-
-/**
- * Write a string to stdout as explicit UTF-8 bytes so non-ASCII characters
- * (em-dash, arrows, stars, warning symbols) never mojibake on Windows (F-05).
- */
-export function writeUtf8Stdout(text: string): void {
-  if (!text) return;
-  process.stdout.write(Buffer.from(text, "utf-8"));
-}
-
-/**
- * Read stdin synchronously if piped/redirected; returns empty string on TTY or error.
- */
-export function readHookStdin(): string {
-  try {
-    if (process.stdin.isTTY || process.env.NODE_TEST_CONTEXT === "child-v8") return "";
-    return readFileSync(0, "utf-8");
-  } catch {
-    return "";
-  }
 }
 
 /**
@@ -206,39 +220,6 @@ export function printHookTest(prompt: string, r: HookTestResult): void {
 
 // ── Part C: Session-Start Board & Pre-Compact Staleness Hook ──────────
 
-export const DEFAULT_BOARD_MAX_LINES = 60;
-export const DEFAULT_BOARD_MAX_BYTES = 6_000;
-export const DEFAULT_PRECOMPACT_STALE_MIN = 60;
-
-export interface SessionStartOptions {
-  /** Explicit project root containing `.claude/loadout/index.json`. */
-  project?: string;
-  /** Explicit memory store directory containing `MEMORY.md` and topic files. */
-  store?: string;
-  /** Working directory fallback (e.g. from stdin hook payload `cwd`). */
-  cwd?: string;
-  /** When true, emit only staleness/health warnings (for UserPromptSubmit). */
-  userPromptSubmit?: boolean;
-  /** When true, check board staleness before compaction (for PreCompact). */
-  preCompact?: boolean;
-  /** Maximum lines per injected session-start file (default 60). */
-  maxLines?: number;
-  /** Maximum UTF-8 bytes per injected session-start file (default 6,000). */
-  maxBytes?: number;
-  /** Override stale threshold in minutes. */
-  staleAfterMin?: number;
-  /** Optional clock override for deterministic tests (epoch ms). */
-  nowMs?: number;
-}
-
-export interface SessionStartResult {
-  output: string;
-  warnings: string[];
-  injectedFiles: string[];
-  refreshedStore: boolean;
-  truncatedFiles: string[];
-}
-
 interface DiscoveredBoard {
   id: string;
   filePath: string;
@@ -279,24 +260,33 @@ export function capBoardContent(
   maxLines: number,
   maxBytes: number,
 ): { text: string; truncated: boolean } {
+  const safeMaxLines =
+    typeof maxLines === "number" && Number.isFinite(maxLines) && maxLines > 0
+      ? Math.floor(maxLines)
+      : DEFAULT_BOARD_MAX_LINES;
+  const safeMaxBytes =
+    typeof maxBytes === "number" && Number.isFinite(maxBytes) && maxBytes > 0
+      ? Math.floor(maxBytes)
+      : DEFAULT_BOARD_MAX_BYTES;
+
   const normalized = content.replace(/\r\n/g, "\n");
   const lines = normalized.split("\n");
   const totalLines = lines.length;
   const totalBytes = Buffer.byteLength(normalized, "utf-8");
 
-  if (totalLines <= maxLines && totalBytes <= maxBytes) {
+  if (totalLines <= safeMaxLines && totalBytes <= safeMaxBytes) {
     return { text: normalized.endsWith("\n") ? normalized : normalized + "\n", truncated: false };
   }
 
   const keptLines: string[] = [];
   let runningBytes = 0;
-  for (let i = 0; i < Math.min(lines.length, maxLines); i++) {
+  for (let i = 0; i < Math.min(lines.length, safeMaxLines); i++) {
     const lineWithNl = lines[i] + "\n";
     const lineBytes = Buffer.byteLength(lineWithNl, "utf-8");
-    if (runningBytes + lineBytes > maxBytes) {
+    if (runningBytes + lineBytes > safeMaxBytes) {
       if (keptLines.length === 0) {
         // First line alone exceeds maxBytes: slice buffer safely on UTF-8 boundary
-        const buf = Buffer.from(lines[i], "utf-8").subarray(0, Math.max(1, maxBytes));
+        const buf = Buffer.from(lines[i], "utf-8").subarray(0, Math.max(1, safeMaxBytes));
         keptLines.push(buf.toString("utf-8"));
       }
       break;
@@ -307,7 +297,7 @@ export function capBoardContent(
 
   const note =
     `[truncated: ${fileName} exceeded session-start cap ` +
-    `(${totalLines} lines / ${totalBytes} bytes > cap ${maxLines} lines / ${maxBytes} bytes) ` +
+    `(${totalLines} lines / ${totalBytes} bytes > cap ${safeMaxLines} lines / ${safeMaxBytes} bytes) ` +
     `— trim the board or archive completed items]\n`;
 
   return {
@@ -319,9 +309,15 @@ export function capBoardContent(
 /**
  * Run `session-start` (or its `--user-prompt-submit` / `pre-compact` variants).
  * Always fails open (never throws) and surfaces visible warnings when the index
- * or board is missing, corrupt, or stale (F-01, F-11, F-13, F-17, F-29).
+ * or board is missing, corrupt, escaping root, or stale (F-01, F-11, F-13, F-17, F-29, 94dbd2de, c2947425).
  */
 export function runSessionStart(opts: SessionStartOptions = {}): SessionStartResult {
+  // c2947425: Slim UserPromptSubmit hot path — skip full store walks, synchronous
+  // runRefresh, fallback .md scans, and full board reads.
+  if (opts.userPromptSubmit) {
+    return runUserPromptSubmitFast(opts);
+  }
+
   const warnings: string[] = [];
   const injectedFiles: string[] = [];
   const truncatedFiles: string[] = [];
@@ -359,7 +355,7 @@ export function runSessionStart(opts: SessionStartOptions = {}): SessionStartRes
       }
     } else {
       try {
-        const raw = readFileSync(indexPath, "utf-8");
+        const raw = fs.readFileSync(indexPath, "utf-8");
         const parsed = JSON.parse(raw) as LoadoutIndex;
         if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.entries)) {
           warnings.push(
@@ -377,10 +373,23 @@ export function runSessionStart(opts: SessionStartOptions = {}): SessionStartRes
     }
   }
 
-  // Determine store directory from --store or loadedIndex.source (F-13, F-23)
-  let storeDir: string | null = opts.store ? resolve(opts.store) : null;
-  if (!storeDir && loadedIndex?.source) {
-    storeDir = dirname(resolve(loadedIndex.source));
+  // 94dbd2de: Compute canonical allowed roots via realpathSync.
+  // Explicit --store CLI override adds the configured external store root.
+  const canonicalBaseDir = resolveCanonicalPath(indexBaseDir);
+  const allowedRoots: string[] = [canonicalBaseDir];
+  let storeDir: string | null = null;
+  if (opts.store) {
+    storeDir = resolve(opts.store);
+    allowedRoots.push(resolveCanonicalPath(storeDir));
+  } else if (loadedIndex?.source) {
+    const derivedStore = dirname(normalizeHookPath(loadedIndex.source, indexBaseDir));
+    if (isCanonicalPathInsideRoots(derivedStore, [canonicalBaseDir], indexBaseDir)) {
+      storeDir = resolve(derivedStore);
+    } else {
+      warnings.push(
+        `[loadout-os] WARNING: ignoring external index source outside project root: ${loadedIndex.source} (pass --store to allow an external store).`,
+      );
+    }
   }
 
   // F-13: If any <store>/*.md is newer than the project index.json, auto-refresh or warn
@@ -393,7 +402,7 @@ export function runSessionStart(opts: SessionStartOptions = {}): SessionStartRes
       });
       if (refreshRes.wrote) {
         refreshedStore = true;
-        const raw = readFileSync(indexPath, "utf-8");
+        const raw = fs.readFileSync(indexPath, "utf-8");
         loadedIndex = JSON.parse(raw) as LoadoutIndex;
       }
     } catch (err) {
@@ -412,6 +421,14 @@ export function runSessionStart(opts: SessionStartOptions = {}): SessionStartRes
     for (const entry of loadedIndex.entries) {
       if (entry.priority !== "core") continue;
       if (entry.metadata?.loadout_inject !== "session-start") continue;
+
+      // 94dbd2de: Enforce canonical realpathSync containment inside allowed roots
+      if (!isCanonicalPathInsideRoots(entry.path, allowedRoots, indexBaseDir)) {
+        warnings.push(
+          `[loadout-os] WARNING: rejected session-start entry '${entry.id}' outside project root: ${entry.path}`,
+        );
+        continue;
+      }
 
       const resolvedPath = resolve(indexBaseDir, entry.path);
       const normKey = process.platform === "win32" ? resolvedPath.toLowerCase() : resolvedPath;
@@ -442,12 +459,27 @@ export function runSessionStart(opts: SessionStartOptions = {}): SessionStartRes
     try {
       const files = readdirSync(storeDir, { withFileTypes: true });
       for (const f of files) {
-        if (!f.isFile() || !f.name.endsWith(".md") || f.name === "MEMORY.md") continue;
+        if ((!f.isFile() && !f.isSymbolicLink()) || !f.name.endsWith(".md") || f.name === "MEMORY.md") {
+          continue;
+        }
         const fullPath = join(storeDir, f.name);
+        // 94dbd2de: Reject symlinks in fallback store scan pointing outside allowed roots
+        if (!isCanonicalPathInsideRoots(fullPath, allowedRoots, storeDir)) {
+          warnings.push(
+            `[loadout-os] WARNING: rejected session-start fallback file outside allowed root: ${f.name}`,
+          );
+          continue;
+        }
+        try {
+          const st = statSync(fullPath);
+          if (!st.isFile()) continue;
+        } catch {
+          continue;
+        }
         const normKey = process.platform === "win32" ? fullPath.toLowerCase() : fullPath;
         if (seenPaths.has(normKey)) continue;
         try {
-          const raw = readFileSync(fullPath, "utf-8");
+          const raw = fs.readFileSync(fullPath, "utf-8");
           const { frontmatter } = parseFrontmatter(raw);
           if (
             frontmatter &&
@@ -500,7 +532,15 @@ export function runSessionStart(opts: SessionStartOptions = {}): SessionStartRes
     let rawContent: string;
     let mtimeMs: number;
     try {
-      rawContent = readFileSync(board.filePath, "utf-8");
+      // Defense-in-depth: re-check canonical realpathSync immediately prior to reading
+      const realTarget = normalizeHookPath(realpathSync(board.filePath));
+      if (!allowedRoots.some((root) => isPathInsideDir(realTarget, root))) {
+        warnings.push(
+          `[loadout-os] WARNING: rejected session-start symlink '${board.id}' escaping project root: ${board.filePath}`,
+        );
+        continue;
+      }
+      rawContent = fs.readFileSync(board.filePath, "utf-8");
       mtimeMs = statSync(board.filePath).mtimeMs;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -531,9 +571,11 @@ export function runSessionStart(opts: SessionStartOptions = {}): SessionStartRes
       }
     }
 
-    if (!opts.userPromptSubmit && !opts.preCompact) {
-      const maxLines = opts.maxLines ?? board.maxLines ?? DEFAULT_BOARD_MAX_LINES;
-      const maxBytes = opts.maxBytes ?? board.maxBytes ?? DEFAULT_BOARD_MAX_BYTES;
+    if (!opts.preCompact) {
+      // 94dbd2de: Clamp index/frontmatter max_lines and max_bytes to positive finite
+      // integers bounded by hard ceilings (DEFAULT_BOARD_MAX_* or explicit CLI flags).
+      const maxLines = clampBoardLimit(board.maxLines, opts.maxLines, DEFAULT_BOARD_MAX_LINES);
+      const maxBytes = clampBoardLimit(board.maxBytes, opts.maxBytes, DEFAULT_BOARD_MAX_BYTES);
       const capped = capBoardContent(rawContent, basename(board.filePath), maxLines, maxBytes);
       if (capped.truncated) {
         truncatedFiles.push(board.filePath);
@@ -571,128 +613,11 @@ export function runSessionStart(opts: SessionStartOptions = {}): SessionStartRes
 
 // ── Part D: Post-Write Validation & Project Refresh Hook ──────────────
 
-export interface PostWriteOptions {
-  /** Explicit project root containing `.claude/loadout/index.json`. */
-  project?: string;
-  /** Explicit memory store directory (optional when project index has `source`). */
-  store?: string;
-  /** Edited file path (from PostToolUse stdin payload or `--file`). */
-  filePath?: string;
-  /** Working directory from PostToolUse stdin payload. */
-  cwd?: string;
-  /** Raw stdin JSON string (parsed when `filePath` is not provided directly). */
-  stdinJson?: string;
-  /** Optional git working tree to snapshot store `.md` files into (F-10 / F-21). */
-  snapshotRepo?: string;
-  /** Optional bare git mirror repository to push `main` to (F-10 / F-31). */
-  mirrorRepo?: string;
-  /** Synchronize drifted bullet summaries from topic frontmatter before validating. */
-  fixSummaries?: boolean;
-  /** Subprocess timeout in milliseconds for git commands (default 30,000). */
-  gitTimeoutMs?: number;
-}
-
-export interface PostWriteResult {
-  matchedStore: boolean;
-  exitCode: 0 | 2;
-  stderr: string;
-  refreshedDest?: string;
-}
-
-/**
- * Normalize a file or directory path for containment checks (F-13 / Q3-1):
- * - Strips Windows extended-length prefixes (`\\?\UNC\...` -> `\\...`, `\\?\C:\...` -> `C:\...`, `//?/C:/...` -> `C:/...`)
- * - Expands leading `~` / `~/...` / `~\...` to `homedir()`
- * - Converts MSYS `/c/...` drive prefixes to `C:/...` on Windows
- * - Resolves relative paths against `baseDir` (default `process.cwd()`)
- */
-export function normalizeHookPath(rawPath: string, baseDir?: string): string {
-  let p = rawPath.trim().replace(/\\/g, "/");
-
-  // 1. Strip Windows extended-length prefix \\?\ or //?/
-  if (p.startsWith("//?/") || p.startsWith("//./")) {
-    const rest = p.slice(4);
-    if (/^UNC\//i.test(rest)) {
-      p = "//" + rest.slice(4);
-    } else {
-      p = rest;
-    }
-  }
-
-  // 2. Expand leading ~ or ~/
-  if (p === "~") {
-    p = homedir().replace(/\\/g, "/");
-  } else if (p.startsWith("~/")) {
-    p = join(homedir(), p.slice(2)).replace(/\\/g, "/");
-  }
-
-  // 3. Convert MSYS /c/... or /c to C:/... on Windows
-  if (process.platform === "win32") {
-    const msysMatch = p.match(/^\/([a-zA-Z])(\/.*|$)/);
-    if (msysMatch) {
-      const drive = msysMatch[1].toUpperCase();
-      const tail = msysMatch[2] || "/";
-      p = `${drive}:${tail}`;
-    }
-  }
-
-  const resolvedBase = baseDir ? normalizeHookPath(baseDir) : process.cwd();
-  return resolve(resolvedBase, p).replace(/\\/g, "/");
-}
-
-/**
- * Normalize a path for containment checks, folding case and separators on Windows (F-13 / Q3-1).
- */
-export function isPathInsideDir(filePath: string, dirPath: string, baseDir?: string): boolean {
-  const normFile = normalizeHookPath(filePath, baseDir);
-  const rawDir = normalizeHookPath(dirPath, baseDir);
-  let dirEnd = rawDir.length;
-  while (dirEnd > 0 && rawDir.charCodeAt(dirEnd - 1) === 47) {
-    dirEnd--;
-  }
-  const normDir = rawDir.slice(0, dirEnd);
-  const cmpFile = process.platform === "win32" ? normFile.toLowerCase() : normFile;
-  const cmpDir = process.platform === "win32" ? normDir.toLowerCase() : normDir;
-  return cmpFile === cmpDir || cmpFile.startsWith(cmpDir + "/");
-}
-
-/**
- * Extract `filePath` and `cwd` from a Claude Code `PostToolUse` JSON payload.
- */
-export function parsePostToolUsePayload(raw: string): { filePath?: string; cwd?: string } {
-  if (!raw || !raw.trim()) return {};
-  try {
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    const cwd = typeof parsed.cwd === "string" ? parsed.cwd : undefined;
-    const toolInput =
-      parsed.tool_input && typeof parsed.tool_input === "object"
-        ? (parsed.tool_input as Record<string, unknown>)
-        : undefined;
-    const toolResponse =
-      parsed.tool_response && typeof parsed.tool_response === "object"
-        ? (parsed.tool_response as Record<string, unknown>)
-        : undefined;
-
-    const candidate =
-      toolInput?.file_path ??
-      toolInput?.path ??
-      toolResponse?.filePath ??
-      toolResponse?.file_path ??
-      parsed.file_path;
-
-    return {
-      filePath: typeof candidate === "string" && candidate.trim() ? candidate.trim() : undefined,
-      cwd,
-    };
-  } catch {
-    return {};
-  }
-}
-
 /**
  * Run `loadout-os hook post-write`:
  * - Checks whether the edited file is inside the configured memory store (resolved from
- *   `--store` or from the `source` field of `<projectRoot>/.claude/loadout/index.json` — F-23).
+ *   `--store` or from the `source` field of `<projectRoot>/.claude/loadout/index.json` — F-23,
+ *   validated for canonical containment inside `projectRoot` when `--store` is not passed — 94dbd2de).
  * - Paths outside the store return `{ matchedStore: false, exitCode: 0, stderr: "" }` immediately.
  * - Paths inside the store run `runRefresh` (validate + project index refresh + optional
  *   snapshot/mirror under OS file lock — F-07).
@@ -701,77 +626,17 @@ export function parsePostToolUsePayload(raw: string): { filePath?: string; cwd?:
  * - A clean edit returns `exitCode: 0` silently.
  */
 export function runPostWrite(opts: PostWriteOptions = {}): PostWriteResult {
-  const payload = opts.stdinJson ? parsePostToolUsePayload(opts.stdinJson) : {};
-  const editedPath = opts.filePath ?? payload.filePath;
-  if (!editedPath) {
-    return { matchedStore: false, exitCode: 0, stderr: "" };
-  }
-
-  const startDir = opts.project
-    ? normalizeHookPath(opts.project)
-    : opts.cwd
-      ? normalizeHookPath(opts.cwd)
-      : payload.cwd
-        ? normalizeHookPath(payload.cwd)
-        : process.cwd();
-
-  const resolvedEditedPath = normalizeHookPath(editedPath, startDir);
-
-  const envProjectIndex = process.env.AI_LOADOUT_PROJECT_INDEX?.trim();
-  let indexPath: string | null = null;
-  if (envProjectIndex) {
-    indexPath = normalizeHookPath(envProjectIndex, startDir);
-  } else if (opts.project) {
-    indexPath = projectDest(startDir);
-  } else {
-    indexPath = findProjectIndex(startDir);
-  }
-
-  let projectRoot = opts.project ? normalizeHookPath(opts.project) : startDir;
-  let storeDir: string | null = opts.store ? normalizeHookPath(opts.store, startDir) : null;
-
-  if (indexPath && existsSync(indexPath)) {
-    if (!opts.project && !envProjectIndex) {
-      projectRoot = dirname(dirname(dirname(indexPath)));
-    }
-    if (!storeDir) {
-      try {
-        const raw = readFileSync(indexPath, "utf-8");
-        const parsed = JSON.parse(raw) as LoadoutIndex;
-        if (parsed && typeof parsed.source === "string" && parsed.source.trim()) {
-          storeDir = dirname(normalizeHookPath(parsed.source, projectRoot));
-        }
-      } catch {
-        // #16c: the primary index is corrupt JSON (e.g. a crash mid-write) —
-        // fall back to `<indexPath>.bak` (the refresh compensator's backup)
-        // before giving up on probing `source`, so a post-write right after
-        // such a crash still matches the store instead of silently no-op'ing.
-        try {
-          const bakPath = `${indexPath}.bak`;
-          if (existsSync(bakPath)) {
-            const rawBak = readFileSync(bakPath, "utf-8");
-            const parsedBak = JSON.parse(rawBak) as LoadoutIndex;
-            if (parsedBak && typeof parsedBak.source === "string" && parsedBak.source.trim()) {
-              storeDir = dirname(normalizeHookPath(parsedBak.source, projectRoot));
-            }
-          }
-        } catch {
-          // .bak is also missing/corrupt — give up on probing source.
-        }
-      }
-    }
-  }
-
-  if (!storeDir || !isPathInsideDir(resolvedEditedPath, storeDir, startDir)) {
+  const ctx = resolvePostWriteContext(opts);
+  if (!ctx.matchedStore || !ctx.storeDir) {
     return { matchedStore: false, exitCode: 0, stderr: "" };
   }
 
   try {
-    const dest = indexPath ?? projectDest(projectRoot);
+    const dest = ctx.indexPath ?? projectDest(ctx.projectRoot);
     const res = runRefresh({
-      store: storeDir,
+      store: ctx.storeDir,
       dest,
-      project: projectRoot,
+      project: ctx.projectRoot,
       fixSummaries: opts.fixSummaries,
       snapshotRepo: opts.snapshotRepo,
       mirrorRepo: opts.mirrorRepo,

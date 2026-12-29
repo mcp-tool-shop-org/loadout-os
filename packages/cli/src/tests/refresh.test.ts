@@ -574,19 +574,50 @@ test("CLI dispatch: exercises refresh --project/--fix, memories sync-summaries/p
     captureLog(() => dispatch(["overlaps", projectDest(projRoot)]));
     captureLog(() => dispatch(["budget", projectDest(projRoot)]));
 
-    // 5. dispatch hook session-start & pre-compact (--json)
+    // 5. dispatch hook session-start & pre-compact (--json) with explicit --store
     const ssJson = captureLog(() =>
-      dispatch(["hook", "session-start", "--project", projRoot, "--max-lines", "50", "--max-bytes", "5000", "--json"]),
+      dispatch([
+        "hook",
+        "session-start",
+        "--project",
+        projRoot,
+        "--store",
+        sb.storeDir,
+        "--max-lines",
+        "50",
+        "--max-bytes",
+        "5000",
+        "--json",
+      ]),
     );
     assert.equal(JSON.parse(ssJson).injectedFiles.length, 1);
 
     const pcJson = captureLog(() =>
-      dispatch(["hook", "pre-compact", "--project", projRoot, "--stale-after-min", "60", "--json"]),
+      dispatch([
+        "hook",
+        "pre-compact",
+        "--project",
+        projRoot,
+        "--store",
+        sb.storeDir,
+        "--stale-after-min",
+        "60",
+        "--json",
+      ]),
     );
     assert.equal(JSON.parse(pcJson).warnings.length, 0);
 
     // 6. dispatch hook post-write (clean and error)
-    dispatch(["hook", "post-write", "--project", projRoot, "--file", join(sb.storeDir, "BOARD.md")]);
+    dispatch([
+      "hook",
+      "post-write",
+      "--project",
+      projRoot,
+      "--store",
+      sb.storeDir,
+      "--file",
+      join(sb.storeDir, "BOARD.md"),
+    ]);
     assert.equal(process.exitCode ?? 0, 0);
 
     // 7. Exercise doctor and report human output on scratch fixtures
@@ -1390,16 +1421,27 @@ test("runPostWrite (#16c): falls back to <indexPath>.bak to probe `source` when 
   const sb = makeRefreshSandbox({ valid: true });
   try {
     const projRoot = join(sb.dir, "proj-16c");
-    mkdirSync(projRoot, { recursive: true });
+    const inRepoStore = join(projRoot, "memory");
+    mkdirSync(inRepoStore, { recursive: true });
+    writeFileSync(
+      join(inRepoStore, "alpha-topic.md"),
+      readFileSync(join(sb.storeDir, "alpha-topic.md"), "utf-8"),
+      "utf-8",
+    );
+    writeFileSync(
+      join(inRepoStore, "MEMORY.md"),
+      readFileSync(sb.memoryMd, "utf-8"),
+      "utf-8",
+    );
 
     // 1. A real refresh writes a valid project index + leaves NO .bak (first write).
-    const first = runRefresh({ store: sb.storeDir, project: projRoot });
+    const first = runRefresh({ store: inRepoStore, project: projRoot });
     assert.equal(first.wrote, true);
     const indexPath = projectDest(projRoot);
 
     // 2. A second refresh (content differs via `generated` timestamp) creates
     //    the `.bak` compensator with the FIRST run's valid content.
-    const second = runRefresh({ store: sb.storeDir, project: projRoot });
+    const second = runRefresh({ store: inRepoStore, project: projRoot });
     assert.equal(second.wrote, true);
     assert.ok(second.backupPath && existsSync(second.backupPath));
 
@@ -1407,14 +1449,87 @@ test("runPostWrite (#16c): falls back to <indexPath>.bak to probe `source` when 
     //    the .bak (from step 2) stays a valid, parseable index.
     writeFileSync(indexPath, "{ not json", "utf-8");
 
-    // 4. post-write for a file inside the store must still match the store —
+    // 4. post-write for a file inside the in-repo store must still match the store —
     //    by falling back to `<indexPath>.bak` to recover `source` — rather
     //    than silently treating the edit as outside any known store.
     const res = runPostWrite({
       project: projRoot,
-      filePath: join(sb.storeDir, "alpha-topic.md"),
+      filePath: join(inRepoStore, "alpha-topic.md"),
     });
     assert.equal(res.matchedStore, true, "must fall back to <indexPath>.bak to resolve the store and match");
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test("2e03181b: runRefresh reads each topic file and parses its frontmatter at most once", async () => {
+  const { mock } = await import("node:test");
+  const fsMod = await import("node:fs");
+  const { frontmatterHooks } = await import("@mcptoolshop/claude-memories");
+  const sb = makeRefreshSandbox({ valid: true });
+  try {
+    const betaPath = join(sb.storeDir, "beta-topic.md");
+    writeFileSync(
+      betaPath,
+      [
+        "---",
+        "id: beta-topic",
+        "keywords: [beta, refresh]",
+        "priority: domain",
+        "---",
+        "# Beta Topic",
+        "Body.",
+        "",
+      ].join("\n"),
+      "utf-8",
+    );
+    writeFileSync(
+      sb.memoryMd,
+      "# MEMORY\n- Alpha Topic — a scratch topic → `alpha-topic.md`\n- Beta Topic — second topic → `beta-topic.md`\n",
+      "utf-8",
+    );
+
+    const norm = (p: string) => (process.platform === "win32" ? resolve(p).toLowerCase() : resolve(p));
+    const readCounts = new Map<string, number>();
+    const parseCounts = new Map<string, number>();
+    const origRead = fsMod.default.readFileSync.bind(fsMod.default);
+    const readSpy = mock.method(
+      fsMod.default,
+      "readFileSync",
+      (...args: Parameters<typeof fsMod.default.readFileSync>) => {
+        if (typeof args[0] === "string") {
+          const k = norm(args[0]);
+          readCounts.set(k, (readCounts.get(k) ?? 0) + 1);
+        }
+        return origRead(...args);
+      },
+    );
+    const origParse = frontmatterHooks.parseFrontmatter;
+    const parseSpy = mock.method(frontmatterHooks, "parseFrontmatter", (content: string) => {
+      const tag = content.includes("# MEMORY")
+        ? "memory"
+        : content.includes("id: alpha-topic")
+          ? "alpha"
+          : content.includes("id: beta-topic")
+            ? "beta"
+            : "other";
+      parseCounts.set(tag, (parseCounts.get(tag) ?? 0) + 1);
+      return origParse(content);
+    });
+    try {
+      const res = runRefresh({ store: sb.storeDir, dest: sb.destPath });
+      assert.equal(res.wrote, true);
+      assert.equal(res.entryCount, 2);
+      assert.equal(readCounts.get(norm(join(sb.storeDir, "alpha-topic.md"))), 1);
+      assert.equal(readCounts.get(norm(betaPath)), 1);
+      assert.equal(readCounts.get(norm(sb.memoryMd)), 1);
+      assert.equal(parseCounts.get("memory"), 1);
+      assert.equal(parseCounts.get("alpha"), 1);
+      assert.equal(parseCounts.get("beta"), 1);
+    } finally {
+      readSpy.mock.restore();
+      parseSpy.mock.restore();
+    }
   } finally {
     sb.cleanup();
   }

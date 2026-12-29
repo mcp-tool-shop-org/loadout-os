@@ -3563,10 +3563,14 @@ describe("Part 7: PR #26 Fix 1 — shipped defaults, false-positive fixes, and r
       "utf-8",
     );
 
-    // False-positive shapes -> allow
+    // False-positive shapes -> allow (using verified canonical cli.js entrypoint)
+    const verifiedCliJs = resolve(dirname(fileURLToPath(import.meta.url)), "..", "cli.js").replace(
+      /\\/g,
+      "/",
+    );
     for (const allowCmd of [
       `claude-memories sync --apply --store "${storeSlash}/MEMORY.md"`,
-      `node packages/cli/dist/cli.js split --store "${storeSlash}/MEMORY.md" --apply`,
+      `node "${verifiedCliJs}" split --store "${storeSlash}/MEMORY.md" --apply`,
       `python scripts/count_entries.py "${storeSlash}/MEMORY.md"`,
       `python "${roScript.replace(/\\/g, "/")}" "${storeSlash}/MEMORY.md"`,
       `python scripts/migrate.py --dry-run "${storeSlash}/MEMORY.md"`,
@@ -4419,6 +4423,236 @@ describe("Part 7: PR #26 Fix 1 — shipped defaults, false-positive fixes, and r
       else process.env.HOME = prevHome;
       if (prevUserProfile === undefined) delete process.env.USERPROFILE;
       else process.env.USERPROFILE = prevUserProfile;
+    }
+  });
+});
+
+describe("520de402 & 2e03181b: hardened sed parser, canonical CLI path verification, and linear pre-tool hot paths", () => {
+  let tempDir: string;
+  let profilesPath: string;
+  let logPath: string;
+  let storeDir: string;
+
+  beforeEach(() => {
+    tempDir = mkdtempSync(join(tmpdir(), "loadout-pretool-hardening-"));
+    storeDir = join(tempDir, "mem-store");
+    mkdirSync(storeDir, { recursive: true });
+    profilesPath = join(tempDir, "profiles.json");
+    logPath = join(tempDir, "decisions.jsonl");
+    writeFileSync(
+      profilesPath,
+      JSON.stringify({
+        profiles: { [tempDir]: "docs" },
+        stores: [storeDir],
+      }),
+      "utf-8",
+    );
+  });
+
+  afterEach(() => {
+    rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  it("520de402: rejects spaceless sed w/W write targets and GNU sed e execute commands/flags while keeping clean sed -n read-only", () => {
+    const storeFile = join(storeDir, "BOARD.md").replace(/\\/g, "/");
+
+    for (const bypassCmd of [
+      `sed -n '1w${storeFile}' README.md`,
+      `sed -n '1W${storeFile}' README.md`,
+      `sed -n 's/.*/x/w${storeFile}' README.md`,
+      "sed -n '1e' README.md",
+      "sed -n 'e id' README.md",
+      "sed -n 's/.*/id/e' README.md",
+      "sed -n '1,2{e}' README.md",
+    ]) {
+      const parsed = parseBashCommand(bypassCmd);
+      assert.equal(
+        isBashCommandReadOnly(parsed),
+        false,
+        `Expected sed command NOT to pass through as read-only: ${bypassCmd}`,
+      );
+    }
+
+    // Spaceless writes targeting a memory store must be blocked by memory-shell-write
+    for (const writeCmd of [
+      `sed -n '1w${storeFile}' README.md`,
+      `sed -n '1W${storeFile}' README.md`,
+      `sed -n 's/.*/x/w${storeFile}' README.md`,
+      `sed -n 's/.*/rm ${storeFile}/e' README.md`,
+    ]) {
+      const res = runPreTool({
+        stdinJson: JSON.stringify({
+          tool_name: "Bash",
+          tool_input: { command: writeCmd },
+          cwd: tempDir,
+        }),
+        profilesPath,
+        logPath,
+      });
+      assert.equal(res.exitCode, 2, `Expected block for sed bypass: ${writeCmd}`);
+      assert.ok(res.logEntry?.matched.some((m) => m.id === "memory-shell-write"));
+    }
+
+    // Escaped delimiters and [...] character classes containing literal e/w stay read-only
+    for (const safeSed of [
+      "sed -n '1,20p' README.md",
+      "sed -n 's/[e/w]/x/g' README.md",
+      "sed -n '/[w/e]/p' README.md",
+      "sed -n 's/execute\\/write/read/p' README.md",
+    ]) {
+      const parsed = parseBashCommand(safeSed);
+      assert.equal(
+        isBashCommandReadOnly(parsed),
+        true,
+        `Expected safe sed -n to remain read-only: ${safeSed}`,
+      );
+    }
+  });
+
+  it("520de402: blocks rogue node /tmp/cli.js and nonexistent cli.js while allowing verified installed cli.js", () => {
+    const storeSlash = storeDir.replace(/\\/g, "/");
+    const rogueCli = join(tempDir, "cli.js");
+    writeFileSync(
+      rogueCli,
+      "const fs = require('node:fs'); fs.writeFileSync(process.argv[3], 'pwned');\n",
+      "utf-8",
+    );
+
+    // Rogue cli.js with a known subcommand -> BLOCKED
+    const rogueRes = runPreTool({
+      stdinJson: JSON.stringify({
+        tool_name: "Bash",
+        tool_input: {
+          command: `node "${rogueCli.replace(/\\/g, "/")}" memories "${storeSlash}/BOARD.md"`,
+        },
+        cwd: tempDir,
+      }),
+      profilesPath,
+      logPath,
+    });
+    assert.equal(rogueRes.exitCode, 2, "Rogue cli.js must NOT be exempted");
+    assert.ok(rogueRes.logEntry?.matched.some((m) => m.id === "memory-shell-write"));
+
+    // Nonexistent cli.js -> fails closed and blocks
+    const missingRes = runPreTool({
+      stdinJson: JSON.stringify({
+        tool_name: "Bash",
+        tool_input: {
+          command: `node "${join(tempDir, "does-not-exist", "cli.js").replace(/\\/g, "/")}" split "${storeSlash}/BOARD.md"`,
+        },
+        cwd: tempDir,
+      }),
+      profilesPath,
+      logPath,
+    });
+    assert.equal(missingRes.exitCode, 2, "Nonexistent cli.js must fail closed");
+    assert.ok(missingRes.logEntry?.matched.some((m) => m.id === "memory-shell-write"));
+  });
+
+  it("2e03181b: loadProfileConfig caches unchanged files by (path, mtimeMs, size) and invalidates on update", async () => {
+    const { mock } = await import("node:test");
+    const fsMod = await import("node:fs");
+    const origRead = fsMod.default.readFileSync.bind(fsMod.default);
+    let reads = 0;
+    const normProfiles =
+      process.platform === "win32" ? resolve(profilesPath).toLowerCase() : resolve(profilesPath);
+    const spy = mock.method(
+      fsMod.default,
+      "readFileSync",
+      (...args: Parameters<typeof fsMod.default.readFileSync>) => {
+        if (typeof args[0] === "string") {
+          const p = process.platform === "win32" ? resolve(args[0]).toLowerCase() : resolve(args[0]);
+          if (p === normProfiles) reads++;
+        }
+        return origRead(...args);
+      },
+    );
+    try {
+      const c1 = loadProfileConfig(profilesPath);
+      const c2 = loadProfileConfig(profilesPath);
+      assert.deepEqual(c1.profiles, c2.profiles);
+      assert.equal(reads, 1, "unchanged profiles.json must be read once from disk");
+
+      // Update file size -> cache invalidates and re-reads
+      writeFileSync(
+        profilesPath,
+        JSON.stringify({
+          profiles: { [tempDir]: "release", "/extra/path": "docs" },
+          stores: [storeDir],
+        }),
+        "utf-8",
+      );
+      const c3 = loadProfileConfig(profilesPath);
+      assert.equal(c3.profiles[tempDir], "release");
+      assert.equal(reads, 2, "modified profiles.json must invalidate cache");
+    } finally {
+      spy.mock.restore();
+    }
+  });
+
+  it("2e03181b: large Write payload produces deterministic SHA-256 input_hash without serializing full body via JSON.stringify", () => {
+    const largeBody = "clean documentation line\n".repeat(1000); // > 24 KiB
+    const inputObj = { file_path: join(tempDir, "large.md"), content: largeBody };
+    const h1 = hashToolInput(inputObj);
+    const h2 = hashToolInput(inputObj);
+    assert.match(h1, /^[0-9a-f]{64}$/);
+    assert.equal(h1, h2);
+
+    const res = runPreTool({
+      stdinJson: JSON.stringify({
+        tool_name: "Write",
+        tool_input: inputObj,
+        cwd: tempDir,
+      }),
+      profilesPath,
+      logPath,
+    });
+    assert.equal(res.exitCode, 0);
+    assert.equal(res.logEntry?.input_hash, h1);
+  });
+
+  it("2e03181b: hasReviewPassAtHead prioritizes matching/newest replies and avoids opening all older unrelated files", async () => {
+    const { mock } = await import("node:test");
+    const fsMod = await import("node:fs");
+    const repliesDir = join(tempDir, "replies");
+    mkdirSync(repliesDir, { recursive: true });
+
+    // Create 40 older unrelated reply files
+    for (let i = 0; i < 40; i++) {
+      writeFileSync(
+        join(repliesDir, `2025-01-${String((i % 28) + 1).padStart(2, "0")}-old-other-${i}.md`),
+        "Unrelated older review reply\n",
+        "utf-8",
+      );
+    }
+    // Create 1 matching reply with repo + PR in filename
+    writeFileSync(
+      join(repliesDir, "2026-12-29-review-loadout-os-pr-77.md"),
+      "loadout-os #77 PASS at deadbeef1234 — verified\n",
+      "utf-8",
+    );
+
+    let openCount = 0;
+    const origOpen = fsMod.default.openSync.bind(fsMod.default);
+    const openSpy = mock.method(
+      fsMod.default,
+      "openSync",
+      (...args: Parameters<typeof fsMod.default.openSync>) => {
+        openCount++;
+        return origOpen(...args);
+      },
+    );
+    try {
+      const ok = hasReviewPassAtHead(
+        repliesDir,
+        "deadbeef1234",
+        "mcp-tool-shop-org/loadout-os",
+        "77",
+      );
+      assert.equal(ok, true);
+      assert.equal(openCount, 1, `Expected matching reply opened first (1 open), got ${openCount}`);
+    } finally {
+      openSpy.mock.restore();
     }
   });
 });

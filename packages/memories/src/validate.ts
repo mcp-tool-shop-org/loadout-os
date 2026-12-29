@@ -7,12 +7,19 @@
  * and summary drift against frontmatter descriptions).
  */
 
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { validateIndex as validateLoadoutIndex, parseFrontmatter } from "@mcptoolshop/ai-loadout";
-import type { ValidationIssue } from "@mcptoolshop/ai-loadout";
-import type { IdSource, MemoryAnalysis, MemoryIndex } from "./types.js";
-import { readExplicitId, nameToId, resolveStoreIdSource } from "./index-gen.js";
+import fs from "node:fs";
+import { dirname, resolve } from "node:path";
+import { validateIndex as validateLoadoutIndex } from "@mcptoolshop/ai-loadout";
+import type { Frontmatter, ValidationIssue } from "@mcptoolshop/ai-loadout";
+import type {
+  IdSource,
+  MemoryAnalysis,
+  MemoryFileSnapshot,
+  MemoryIndex,
+  MemoryStoreSnapshot,
+} from "./types.js";
+import { readExplicitId, nameToId, readStoreConfig, resolveStoreIdSource } from "./index-gen.js";
+import { frontmatterHooks, snapshotFileKey, snapshotRefKey } from "./analyze.js";
 import { resolveRefPath } from "./paths.js";
 
 /** ROADMAP Phase 2 (MEM-004): derived ids longer than this are flagged. */
@@ -46,6 +53,7 @@ export interface ValidateMemoryOptions {
 function resolveStoreLimitOptIn(
   memoryFilePath: string,
   rawMemory: string,
+  snapshot?: MemoryStoreSnapshot,
 ): { optedIn: boolean; maxLines?: number; maxBytes?: number } {
   let optedIn = false;
   let maxLines: number | undefined;
@@ -55,7 +63,9 @@ function resolveStoreLimitOptIn(
   // so MEMORY.md/sub-index frontmatter holding ONLY opt-in keys — no `name:`
   // or `id:` — still opts in (parseFrontmatter returns `frontmatter: null`
   // in that case, which would otherwise silently drop these keys).
-  const { metadata: meta } = parseFrontmatter(rawMemory);
+  const meta = snapshot
+    ? snapshot.memoryMetadata
+    : frontmatterHooks.parseFrontmatter(rawMemory).metadata;
   if (meta) {
     if (meta.enforce_limits === true || meta.enforce_limits === "true") {
       optedIn = true;
@@ -70,33 +80,28 @@ function resolveStoreLimitOptIn(
     }
   }
 
-  const storeDir = dirname(resolve(memoryFilePath));
-  const cfgPath = join(storeDir, ".loadout.json");
-  if (existsSync(cfgPath)) {
-    try {
-      const cfg = JSON.parse(readFileSync(cfgPath, "utf-8")) as Record<string, unknown>;
-      if (
-        cfg.enforceMemoryLimits === true ||
-        cfg.enforce_limits === true
-      ) {
-        optedIn = true;
-      }
-      if (typeof cfg.maxLines === "number" && Number.isFinite(cfg.maxLines)) {
-        maxLines = cfg.maxLines;
-        optedIn = true;
-      } else if (typeof cfg.max_lines === "number" && Number.isFinite(cfg.max_lines)) {
-        maxLines = cfg.max_lines;
-        optedIn = true;
-      }
-      if (typeof cfg.maxBytes === "number" && Number.isFinite(cfg.maxBytes)) {
-        maxBytes = cfg.maxBytes;
-        optedIn = true;
-      } else if (typeof cfg.max_bytes === "number" && Number.isFinite(cfg.max_bytes)) {
-        maxBytes = cfg.max_bytes;
-        optedIn = true;
-      }
-    } catch {
-      // Ignore malformed optional store config
+  const cfg = readStoreConfig(memoryFilePath, snapshot);
+
+  if (cfg) {
+    if (
+      cfg.enforceMemoryLimits === true ||
+      cfg.enforce_limits === true
+    ) {
+      optedIn = true;
+    }
+    if (typeof cfg.maxLines === "number" && Number.isFinite(cfg.maxLines)) {
+      maxLines = cfg.maxLines;
+      optedIn = true;
+    } else if (typeof cfg.max_lines === "number" && Number.isFinite(cfg.max_lines)) {
+      maxLines = cfg.max_lines;
+      optedIn = true;
+    }
+    if (typeof cfg.maxBytes === "number" && Number.isFinite(cfg.maxBytes)) {
+      maxBytes = cfg.maxBytes;
+      optedIn = true;
+    } else if (typeof cfg.max_bytes === "number" && Number.isFinite(cfg.max_bytes)) {
+      maxBytes = cfg.max_bytes;
+      optedIn = true;
     }
   }
 
@@ -133,14 +138,17 @@ export function validateMemory(
   opts: ValidateMemoryOptions = {},
 ): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
+  const snapshot = analysis.snapshot;
 
   // Part B.3 & Q5-1(b): Loader-limit check on MEMORY.md.
   // Warning by default so large intentional stores never halt refresh/doctor.
   // Becomes an error when the store opts in (frontmatter metadata or .loadout.json)
   // or when the caller explicitly passes maxLines / maxBytes / enforceLimits.
   try {
-    const rawMemory = readFileSync(analysis.filePath, "utf-8");
-    const storeOpt = resolveStoreLimitOptIn(analysis.filePath, rawMemory);
+    const rawMemory = snapshot
+      ? snapshot.memoryContent
+      : fs.readFileSync(analysis.filePath, "utf-8");
+    const storeOpt = resolveStoreLimitOptIn(analysis.filePath, rawMemory, snapshot);
     const maxLines = opts.maxLines ?? storeOpt.maxLines ?? DEFAULT_MAX_MEMORY_LINES;
     const maxBytes = opts.maxBytes ?? storeOpt.maxBytes ?? DEFAULT_MAX_MEMORY_BYTES;
     const enforceAsError =
@@ -231,51 +239,88 @@ export function validateMemory(
   // Over-long ids (MEM-004 / MEM-B08) & summary drift check (F-02 / F-09: STALE_INDEX_SUMMARY)
   const fileDir = dirname(resolve(analysis.filePath));
   const parentDir = dirname(fileDir);
-  const effectiveIdSource = resolveStoreIdSource(analysis.filePath, opts);
+  const effectiveIdSource = resolveStoreIdSource(
+    analysis.filePath,
+    opts,
+    undefined,
+    snapshot,
+  );
   for (const ref of analysis.refs) {
     let effectiveId = nameToId(ref.name);
     let source = "Derived";
 
-    const resolved = resolveRefPath(ref.path, fileDir, parentDir);
-    if (resolved) {
-      try {
-        const content = readFileSync(resolved, "utf-8");
-        const { frontmatter } = parseFrontmatter(content);
-        if (frontmatter && typeof frontmatter.id === "string" && frontmatter.id.length > 0) {
-          // #17/#22: use the full explicit-id chain (top-level `id:` OR
-          // `metadata.id`) here so the effective id this validator reports
-          // stays in parity with `entryFromFrontmatter`, which also resolves
-          // via `readExplicitId`. `hasExplicitId` is now top-level-only and
-          // would wrongly drop a `metadata.id` in title mode.
-          if (readExplicitId(content) !== undefined || effectiveIdSource === "name") {
-            effectiveId = frontmatter.id;
-            source = "Frontmatter";
-          } else {
-            effectiveId = nameToId(ref.name) || frontmatter.id;
-            source = "Derived";
+    let fileSnap: MemoryFileSnapshot | undefined;
+    if (snapshot) {
+      const mappedKey =
+        snapshot.refToFileKey[snapshotRefKey(ref.path, ref.subindexPath)] ??
+        snapshot.refToFileKey[ref.path];
+      if (mappedKey && snapshot.files[mappedKey]) {
+        fileSnap = snapshot.files[mappedKey];
+      }
+    }
+
+    let frontmatter: Frontmatter | null = null;
+    let explicitId: string | undefined;
+    let hasParsedTopic = false;
+
+    if (fileSnap) {
+      frontmatter = fileSnap.frontmatter;
+      explicitId = fileSnap.explicitId;
+      hasParsedTopic = true;
+    } else {
+      const resolved = resolveRefPath(ref.path, fileDir, parentDir);
+      if (resolved) {
+        const cached = snapshot?.files[snapshotFileKey(resolved)];
+        if (cached) {
+          frontmatter = cached.frontmatter;
+          explicitId = cached.explicitId;
+          hasParsedTopic = true;
+        } else {
+          try {
+            const content = fs.readFileSync(resolved, "utf-8");
+            const parsed = frontmatterHooks.parseFrontmatter(content);
+            frontmatter = parsed.frontmatter;
+            explicitId = parsed.explicitId ?? readExplicitId(content);
+            hasParsedTopic = true;
+          } catch {
+            // Unreadable topic file — already flagged via MISSING_TOPIC_FILE above.
           }
         }
-        // F-02 / F-09: Check whether the index bullet summary differs from the topic file's frontmatter description
-        if (
-          frontmatter &&
-          typeof frontmatter.description === "string" &&
-          frontmatter.description.trim().length > 0 &&
-          ref.description &&
-          ref.description.trim().length > 0
-        ) {
-          if (!summariesMatch(ref.description, frontmatter.description)) {
-            const indexLabel = ref.subindexPath ?? "MEMORY.md";
-            issues.push({
-              severity: "warning",
-              code: "STALE_INDEX_SUMMARY",
-              message: `Index bullet summary in ${indexLabel} (line ${ref.line + 1}) differs from frontmatter description in ${ref.path}`,
-              hint: `Run 'loadout-os memories sync-summaries <MEMORY.md> --fix' to sync bullet summaries from frontmatter`,
-              entryId: effectiveId,
-            });
-          }
+      }
+    }
+
+    if (hasParsedTopic) {
+      if (frontmatter && typeof frontmatter.id === "string" && frontmatter.id.length > 0) {
+        // #17/#22: use the full explicit-id chain (top-level `id:` OR
+        // `metadata.id`) here so the effective id this validator reports
+        // stays in parity with `entryFromFrontmatter`, which also resolves
+        // via `readExplicitId`.
+        if (explicitId !== undefined || effectiveIdSource === "name") {
+          effectiveId = frontmatter.id;
+          source = "Frontmatter";
+        } else {
+          effectiveId = nameToId(ref.name) || frontmatter.id;
+          source = "Derived";
         }
-      } catch {
-        // Unreadable topic file — already flagged via MISSING_TOPIC_FILE above.
+      }
+      // F-02 / F-09: Check whether the index bullet summary differs from the topic file's frontmatter description
+      if (
+        frontmatter &&
+        typeof frontmatter.description === "string" &&
+        frontmatter.description.trim().length > 0 &&
+        ref.description &&
+        ref.description.trim().length > 0
+      ) {
+        if (!summariesMatch(ref.description, frontmatter.description)) {
+          const indexLabel = ref.subindexPath ?? "MEMORY.md";
+          issues.push({
+            severity: "warning",
+            code: "STALE_INDEX_SUMMARY",
+            message: `Index bullet summary in ${indexLabel} (line ${ref.line + 1}) differs from frontmatter description in ${ref.path}`,
+            hint: `Run 'loadout-os memories sync-summaries <MEMORY.md> --fix' to sync bullet summaries from frontmatter`,
+            entryId: effectiveId,
+          });
+        }
       }
     }
 
