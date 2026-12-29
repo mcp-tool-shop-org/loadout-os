@@ -206,7 +206,7 @@ function sleepSync(ms: number): void {
 }
 
 export function lockFilePathForKey(lockKey: string): string {
-  const hash = createHash("sha1")
+  const hash = createHash("sha256")
     .update(process.platform === "win32" ? resolve(lockKey).toLowerCase() : resolve(lockKey))
     .digest("hex")
     .slice(0, 16);
@@ -777,7 +777,7 @@ export function runRefresh(opts: RefreshOptions): RefreshResult {
         const bakStore = extractIndexSourceStore(readFileSync(defaultBak, "utf-8"));
         if (bakStore && !sameResolvedPath(bakStore, destStore)) {
           // Never overwrite an existing .bak whose source store differs: keep both
-          const storeHash = createHash("sha1")
+          const storeHash = createHash("sha256")
             .update(process.platform === "win32" ? destStore.toLowerCase() : destStore)
             .digest("hex")
             .slice(0, 8);
