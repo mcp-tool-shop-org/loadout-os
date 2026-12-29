@@ -51,6 +51,12 @@ jobs:
         run: npm audit --audit-level=moderate
       - name: Dependency audit (site)
         run: npm audit --audit-level=moderate --prefix site
+      - name: Dependency audit (packages/kernel/site)
+        run: npm audit --audit-level=moderate --prefix packages/kernel/site
+      - name: Dependency audit (packages/memories/site)
+        run: npm audit --audit-level=moderate --prefix packages/memories/site
+      - name: Dependency audit (packages/rules/site)
+        run: npm audit --audit-level=moderate --prefix packages/rules/site
       - run: npm run build
       - run: npm run typecheck
       - id: tests

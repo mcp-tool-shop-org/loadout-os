@@ -12,7 +12,7 @@ export default defineConfig({
       title: 'loadout-os',
       logo: {
         src: './src/assets/logo.png',
-        alt: 'loadout-os',
+        alt: '',
         href: '/loadout-os/',
         replacesTitle: false,
       },

@@ -94,28 +94,28 @@ export const config: SiteConfig = {
       subtitle: 'Clean exports for matching, resolving, and observability.',
       apis: [
         {
-          name: 'matchLoadout(task, index)',
-          desc: 'Match a task description against a loadout index. Returns entries ranked by match strength.',
+          signature: 'matchLoadout(task, index)',
+          description: 'Match a task description against a loadout index. Returns entries ranked by match strength.',
         },
         {
-          name: 'lookupEntry(id, index)',
-          desc: 'Look up a specific entry by ID. For manual entries or explicit access.',
+          signature: 'lookupEntry(id, index)',
+          description: 'Look up a specific entry by ID. For manual entries or explicit access.',
         },
         {
-          name: 'parseFrontmatter(content)',
-          desc: 'Parse YAML-like frontmatter from a payload file. Returns { frontmatter, body } or { frontmatter: null, body }.',
+          signature: 'parseFrontmatter(content)',
+          description: 'Parse YAML-like frontmatter from a payload file. Returns { frontmatter, body } or { frontmatter: null, body }.',
         },
         {
-          name: 'serializeFrontmatter(fm)',
-          desc: 'Serialize a Frontmatter object back to a --- delimited string.',
+          signature: 'serializeFrontmatter(fm)',
+          description: 'Serialize a Frontmatter object back to a --- delimited string.',
         },
         {
-          name: 'validateIndex(index)',
-          desc: 'Validate structural integrity of a LoadoutIndex. Returns an array of issues with severity, code, message, and hint.',
+          signature: 'validateIndex(index)',
+          description: 'Validate structural integrity of a LoadoutIndex. Returns an array of issues with severity, code, message, and hint.',
         },
         {
-          name: 'estimateTokens(text)',
-          desc: 'Estimate token count from text using chars/4 heuristic.',
+          signature: 'estimateTokens(text)',
+          description: 'Estimate token count from text using chars/4 heuristic.',
         },
       ],
     },
