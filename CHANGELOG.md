@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.3] - 2026-12-29
+
+- fix(security): canonical `realpathSync` containment and `max_lines`/`max_bytes` ceilings on `runSessionStart`/`runPostWrite`, linear `sed` scanner for spaceless `w`/`W` and GNU `e` commands, canonical `realpathSync` Node CLI verification, prompt hook sanitization/length caps/project-path validation, bounded `.git`/`homedir` walk-up, default `global`-layer ID protection in `mergeIndexes`, and `sha256` lockfile/backup hashes in `refresh.ts` (#62)
+- perf(cli,hook,memories): minified split CLI bundle (`dist/loadout-os.js` + `14` lazy `dist/chunks/*.js`), minified `loadout-hook.mjs`, slim `userPromptSubmit` fast path (`statSync` mtime only), `{ minScore: HOOK_MIN_SCORE }` when `!DEBUG`, single-pass in-memory `MemoryStoreSnapshot` across `analyze -> generate -> validate`, progressive lock backoff, bounded `hashToolInput`, `(path, mtimeMs, size)`-cached `loadProfileConfig`, and linear diff/review helpers (#62)
+- fix(a11y,deps): upgraded `@mcptoolshop/site-theme` to `^2.4.1`, fixed WCAG 2.2 AA scoped dark/light palettes and Expressive Code 3:1 borders across all 4 Astro sites, cleared all npm audit vulnerabilities across all 5 lockfiles (`0` vulns), and added workspace site audit CI steps + 6-directory Dependabot config (#51)
+
 ## [1.2.2] - 2026-12-08
 
 - chore(security): OpenSSF Scorecard workflow, supply-chain hardening, and property-based fuzzing with `fast-check` (#46, #47, #49)
