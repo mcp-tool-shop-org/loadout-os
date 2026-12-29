@@ -7,6 +7,7 @@
  * report. The CLI wires these into its structured `fail(code, message, hint)`.
  */
 
+import { writeFileSync, renameSync } from "node:fs";
 import type { LoadoutIndex } from "./types.js";
 
 // ── Index shape validation (KER-B1) ──────────────────────────────
@@ -98,4 +99,52 @@ export function diagnoseFlagValue(
   const next = args[idx + 1];
   if (next !== undefined && next.startsWith("--")) return "swallowed";
   return "missing";
+}
+
+/**
+ * Check whether `--<flag>` (or exact `flag` when already prefixed with `--` or `-`)
+ * is present in `args`.
+ */
+export function hasFlag(args: string[], flag: string): boolean {
+  const token = flag.startsWith("-") ? flag : `--${flag}`;
+  return args.includes(token);
+}
+
+/**
+ * Extract positional (non-flag) arguments from `args`.
+ * When `valueFlags` is supplied (bare names or `--`-prefixed names), tokens
+ * immediately following those value flags are skipped unless they start with `--`.
+ */
+export function parsePositionalArgs(
+  args: string[],
+  valueFlags?: ReadonlySet<string> | readonly string[],
+): string[] {
+  const normalizedFlags = new Set<string>();
+  if (valueFlags) {
+    for (const f of valueFlags) {
+      normalizedFlags.add(f.startsWith("--") ? f : `--${f}`);
+    }
+  }
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (a.startsWith("--")) {
+      const eqIdx = a.indexOf("=");
+      if (eqIdx === -1 && normalizedFlags.has(a) && i + 1 < args.length && !args[i + 1]!.startsWith("--")) {
+        i++;
+      }
+      continue;
+    }
+    out.push(a);
+  }
+  return out;
+}
+
+/**
+ * Atomically write UTF-8 text to `filePath` via a sibling temp file + rename.
+ */
+export function writeAtomic(filePath: string, content: string): void {
+  const tmpPath = `${filePath}.tmp-${process.pid}`;
+  writeFileSync(tmpPath, content, "utf-8");
+  renameSync(tmpPath, filePath);
 }

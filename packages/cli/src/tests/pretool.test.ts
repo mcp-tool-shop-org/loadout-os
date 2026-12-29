@@ -1769,7 +1769,7 @@ describe("Part 3: the five generic rules (unreviewed-merge, quote-gate, memory-s
           if (baseNegRe.test(rawText.slice(Math.max(0, st - 70), st))) continue;
           hits.push({ rule: "P1", line: lineOfOracle(rawText, st) });
         }
-        if (/[\"\u201c]/.test(rawText)) {
+        if (/["\u201c]/.test(rawText)) {
           oracleAttrRe.lastIndex = 0;
           for (const m of rawText.matchAll(oracleAttrRe)) {
             const st = m.index ?? 0;
@@ -4547,6 +4547,77 @@ describe("520de402 & 2e03181b: hardened sed parser, canonical CLI path verificat
     });
     assert.equal(missingRes.exitCode, 2, "Nonexistent cli.js must fail closed");
     assert.ok(missingRes.logEntry?.matched.some((m) => m.id === "memory-shell-write"));
+  });
+
+  it("49ac5dbd: closes sed -- / unknown flag / combined -ne bypasses and blocks spoofed loadout-os/claude-memories scripts", () => {
+    const storeSlash = storeDir.replace(/\\/g, "/");
+
+    // Clean sed -n with -- remains read-only
+    assert.equal(
+      isBashCommandReadOnly(parseBashCommand("sed -n -- '1,20p' README.md")),
+      true,
+      "Clean sed -n -- should remain read-only",
+    );
+
+    // Bypass vectors must NOT pass read-only gate and MUST be blocked by memory-shell-write
+    const sedBypassCmds = [
+      `sed -n -- '1w${storeSlash}/BOARD.md' README.md`,
+      `sed -n --sandbox '1e' "${storeSlash}/BOARD.md"`,
+      `sed -ne'1w${storeSlash}/BOARD.md' README.md`,
+      `sed -i -- -store-file "${storeSlash}/BOARD.md"`,
+    ];
+    for (const cmd of sedBypassCmds) {
+      assert.equal(
+        isBashCommandReadOnly(parseBashCommand(cmd)),
+        false,
+        `Expected sed bypass NOT to be read-only: ${cmd}`,
+      );
+      const res = runPreTool({
+        stdinJson: JSON.stringify({
+          tool_name: "Bash",
+          tool_input: { command: cmd },
+          cwd: tempDir,
+        }),
+        profilesPath,
+        logPath,
+      });
+      assert.equal(res.exitCode, 2, `Expected sed bypass to be blocked: ${cmd}`);
+      assert.ok(
+        res.logEntry?.matched.some((m) => m.id === "memory-shell-write"),
+        `Expected memory-shell-write match for: ${cmd}`,
+      );
+    }
+
+    // Spoofed direct scripts named loadout-os.sh / claude-memories.py must be BLOCKED
+    for (const spoofCmd of [
+      `/tmp/loadout-os.sh "${storeSlash}/BOARD.md"`,
+      `./claude-memories.py "${storeSlash}/BOARD.md"`,
+      `loadout-os.sh "${storeSlash}/BOARD.md"`,
+    ]) {
+      const res = runPreTool({
+        stdinJson: JSON.stringify({
+          tool_name: "Bash",
+          tool_input: { command: spoofCmd },
+          cwd: tempDir,
+        }),
+        profilesPath,
+        logPath,
+      });
+      assert.equal(res.exitCode, 2, `Spoofed CLI script must be blocked: ${spoofCmd}`);
+      assert.ok(res.logEntry?.matched.some((m) => m.id === "memory-shell-write"));
+    }
+
+    // Bare PATH `loadout-os` stays allowed
+    const bareRes = runPreTool({
+      stdinJson: JSON.stringify({
+        tool_name: "Bash",
+        tool_input: { command: `loadout-os refresh --store "${storeSlash}"` },
+        cwd: tempDir,
+      }),
+      profilesPath,
+      logPath,
+    });
+    assert.equal(bareRes.exitCode, 0, "Bare loadout-os command must stay allowed");
   });
 
   it("2e03181b: loadProfileConfig caches unchanged files by (path, mtimeMs, size) and invalidates on update", async () => {

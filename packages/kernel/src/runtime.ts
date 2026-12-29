@@ -22,7 +22,7 @@ import type {
   MergeConflict,
 } from "./types.js";
 import { resolveLoadout } from "./resolve.js";
-import type { ResolveOptions, DiscoveredLayer } from "./resolve.js";
+import type { ResolveOptions } from "./resolve.js";
 import { matchLoadout, lookupEntry } from "./match.js";
 import { recordUsage } from "./usage.js";
 

@@ -22,8 +22,10 @@ import { validateIndex } from "./validate.js";
 import {
   isLoadoutIndex,
   describeIndexShapeProblem,
+  hasFlag,
   getFlagValue,
   diagnoseFlagValue,
+  parsePositionalArgs,
 } from "./cli-helpers.js";
 
 // ── Colors ────────────────────────────────────────────────────
@@ -47,12 +49,8 @@ function fail(code: string, message: string, hint?: string): never {
 }
 
 // ── Helpers ───────────────────────────────────────────────────
-function hasFlag(args: string[], flag: string): boolean {
-  return args.includes(`--${flag}`);
-}
-
 function positionalArgs(args: string[]): string[] {
-  return args.filter((a) => !a.startsWith("--"));
+  return parsePositionalArgs(args);
 }
 
 // getFlagValue / diagnoseFlagValue live in cli-helpers.ts (testable, pure).

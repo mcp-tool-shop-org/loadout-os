@@ -29,18 +29,21 @@ import { fileURLToPath } from "node:url";
 
 import {
   defaultRepliesDir,
-  extractSedWriteTargets,
   formatMemorySuffix,
   normalizePreToolPath,
-  parseBashCommand,
   prenormalizeStorePaths,
   resolveRuleMemory,
-  sedScriptHasExecuteCommand,
-  type CommandSegment,
   type PreToolRule,
   type RuleMatchInput,
   type RuleMatchResult,
 } from "./pretool.js";
+import {
+  extractSedWriteTargets,
+  parseBashCommand,
+  parseSedArgs,
+  sedScriptHasExecuteCommand,
+  type CommandSegment,
+} from "./pretool-fast.js";
 
 const HOMEDIR_SLASH = homedir().replace(/\\/g, "/");
 
@@ -539,8 +542,7 @@ export function compileQuoteGatePatterns(
 const FIRST_PERSON =
   /\b(?:I|I'?m|I'?ve|I'?ll|I'?d|my|me|myself|mine|we|we'?re|we'?ve|our|us|let'?s)\b/i;
 
-const OPEN_QUOTE = /[\"\u201c]/;
-const CLOSE_QUOTE = /[\"\u201c\u201d]/;
+const OPEN_QUOTE = /["\u201c]/;
 
 export interface QuoteViolation {
   rule: "P1" | "P2" | "P3";
@@ -819,7 +821,7 @@ export function isMemoryStorePath(
   const trimmed = candidatePath.trim();
 
   // #25 P2.9: A sed substitution expression `s/.../.../` or `s|...|...|` is not a file path
-  if (/^s[\/|#@!,;]/i.test(trimmed)) {
+  if (/^s[/|#@!,;]/i.test(trimmed)) {
     return false;
   }
 
@@ -1042,56 +1044,11 @@ function extractSedTargetFilesAndWriteTargets(args: string[]): {
   hasExecute: boolean;
   candidates: string[];
 } {
-  let hasInPlace = false;
+  const parsed = parseSedArgs(args);
   let hasExecute = false;
-  let hasExplicitExprOrFile = false;
-  const positional: string[] = [];
-  const scripts: string[] = [];
+  const targetFiles = [...parsed.targetFiles];
 
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (a === "-i" || a === "--in-place" || a.startsWith("--in-place=")) {
-      hasInPlace = true;
-    } else if (a.startsWith("-i") && a.length > 2) {
-      hasInPlace = true;
-    } else if (a === "-e" || a === "--expression") {
-      hasExplicitExprOrFile = true;
-      if (i + 1 < args.length) scripts.push(args[++i]);
-    } else if (a.startsWith("--expression=")) {
-      hasExplicitExprOrFile = true;
-      scripts.push(a.slice("--expression=".length));
-    } else if (a.startsWith("-e") && a.length > 2) {
-      hasExplicitExprOrFile = true;
-      scripts.push(a.slice(2));
-    } else if (a === "-f" || a === "--file") {
-      hasExplicitExprOrFile = true;
-      i++;
-    } else if (a.startsWith("--file=") || (a.startsWith("-f") && a.length > 2)) {
-      hasExplicitExprOrFile = true;
-    } else if (a.startsWith("-") && !a.startsWith("--")) {
-      const flags = a.slice(1);
-      if (flags.includes("i")) hasInPlace = true;
-      if (flags.includes("e")) {
-        hasExplicitExprOrFile = true;
-        if (i + 1 < args.length) scripts.push(args[++i]);
-      } else if (flags.includes("f")) {
-        hasExplicitExprOrFile = true;
-        if (i + 1 < args.length) i++;
-      }
-    } else if (!a.startsWith("-")) {
-      positional.push(a);
-    }
-  }
-
-  // #25 P2.9: When no `-e` or `-f` flag was given, the first positional arg is the sed script expression,
-  // and only subsequent positional args are target files.
-  const targetFiles = hasExplicitExprOrFile ? positional : positional.slice(1);
-  if (!hasExplicitExprOrFile && positional.length > 0) {
-    scripts.push(positional[0]);
-  }
-
-  // Also extract any `w <file>` target (with or without space) and GNU `e` execute commands
-  for (const sc of scripts) {
+  for (const sc of parsed.scripts) {
     if (sedScriptHasExecuteCommand(sc)) {
       hasExecute = true;
     }
@@ -1102,7 +1059,7 @@ function extractSedTargetFilesAndWriteTargets(args: string[]): {
     }
   }
 
-  return { hasInPlace, hasExecute, candidates: targetFiles };
+  return { hasInPlace: parsed.hasInPlace, hasExecute, candidates: targetFiles };
 }
 
 interface CwdTracker {
@@ -1114,7 +1071,7 @@ interface CwdTracker {
 function advanceCwdTracker(
   seg: CommandSegment,
   tracker: CwdTracker,
-  initialCwd: string,
+  _initialCwd: string,
 ): void {
   if (seg.tokens.length === 0) return;
   const cmd = seg.tokens[0];
@@ -1637,6 +1594,52 @@ function isVerifiedNodeCliInvocation(
   return true;
 }
 
+/**
+ * Verify that a direct `loadout-os` or `claude-memories` command invocation is
+ * either a bare PATH executable (never `.sh`, `.py`, `.js`, `.mjs`, `.cjs`, `.ps1`, `.bat`)
+ * or a path-qualified executable whose canonical `realpathSync` target is in
+ * `getVerifiedCliEntrypoints()` (49ac5dbd). Fails closed on any error.
+ */
+function isVerifiedDirectCliInvocation(cmd0: string, effectiveCwd: string): boolean {
+  const trimmed = cmd0.trim();
+  if (!trimmed) return false;
+
+  const hasPathSep =
+    trimmed.includes("/") || trimmed.includes("\\") || trimmed.startsWith("~");
+
+  if (!hasPathSep) {
+    const lower = trimmed.toLowerCase();
+    if (lower === "loadout-os" || lower === "claude-memories") {
+      return true;
+    }
+    if (
+      process.platform === "win32" &&
+      (lower === "loadout-os.cmd" ||
+        lower === "loadout-os.exe" ||
+        lower === "claude-memories.cmd" ||
+        lower === "claude-memories.exe")
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  let candidate = trimmed;
+  if (candidate === "~" || candidate.startsWith("~/") || candidate.startsWith("~\\")) {
+    candidate = join(homedir(), candidate.slice(2));
+  }
+  const absPath = isAbsolute(candidate)
+    ? resolve(candidate)
+    : resolve(effectiveCwd || process.cwd(), candidate);
+
+  try {
+    const canonical = normCanonicalPath(realpathSync(absPath));
+    return getVerifiedCliEntrypoints().has(canonical);
+  } catch {
+    return false;
+  }
+}
+
 function checkSegmentMemoryShellWrite(
   seg: CommandSegment,
   fullRawCommand: string,
@@ -1666,15 +1669,26 @@ function checkSegmentMemoryShellWrite(
   const args = unwrapped.tokens.slice(1);
   const rawArgs = unwrapped.rawTokens.slice(1);
 
-  // Allowed: `loadout-os` / `claude-memories` directly, or `node <verified-cli-entrypoint>`
+  // Allowed: verified `loadout-os` / `claude-memories` invocation, or `node <verified-cli-entrypoint>` (49ac5dbd)
   if (
-    isExecutableNamed(cmd0, "loadout-os") ||
-    isExecutableNamed(cmd0, "claude-memories") ||
+    isVerifiedDirectCliInvocation(cmd0, effectiveCwd) ||
     (isExecutableNamed(cmd0, "node") &&
       args[0] &&
       isVerifiedNodeCliInvocation(args[0], args[1], effectiveCwd))
   ) {
     return null;
+  }
+
+  // Block spoofed/unverified scripts named `loadout-os.*` or `claude-memories.*` targeting a store (49ac5dbd)
+  if (
+    isExecutableNamed(cmd0, "loadout-os") ||
+    isExecutableNamed(cmd0, "claude-memories")
+  ) {
+    for (const tok of [...args, ...rawArgs]) {
+      if (isStore(tok) || mentionsStore(tok)) {
+        return `unverified CLI spoof ${cmd0} targeting memory store (${tok})`;
+      }
+    }
   }
 
   // #25 P2.4: Shell wrappers (`bash -c "..."`, `sh -c "..."`, `zsh -c "..."`, `dash -c "..."`, `ksh -c "..."`)

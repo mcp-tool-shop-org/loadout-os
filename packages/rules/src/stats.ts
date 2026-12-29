@@ -5,13 +5,13 @@
  * and how much context you're saving per session.
  */
 
-import { readFileSync, existsSync, readdirSync, statSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 import { resolve, join } from "node:path";
-import { estimateTokens, parseFrontmatter } from "./parser.js";
+import { estimateTokens } from "./parser.js";
 import { resolveClaudeMd } from "./analyze.js";
-import { log, info, ok, warn, fail, BOLD, DIM, RESET, CYAN, GREEN, YELLOW } from "./console.js";
+import { log, fail, BOLD, DIM, RESET, CYAN, GREEN, YELLOW } from "./console.js";
 import { positionalArgs, flagValue, hasFlag } from "./console.js";
-import type { RuleIndex, RuleEntry } from "./types.js";
+import type { RuleIndex } from "./types.js";
 
 // ── CLI command: stats ─────────────────────────────────────────
 export async function cmdStats(args: string[]): Promise<void> {

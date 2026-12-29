@@ -24,7 +24,6 @@ import {
 } from "node:fs";
 import { resolve, dirname, join, relative } from "node:path";
 import { tmpdir } from "node:os";
-import { createRequire } from "node:module";
 import { createInterface } from "node:readline";
 
 // memories
@@ -611,27 +610,6 @@ export function rulesStats(args: string[]): void {
   log(`  On-demand:       ~${extractTokens} tokens`);
   log(`  ${BOLD}Savings:         ${savingsPct}% per session${RESET}`);
   log("");
-}
-
-export function resolveRulesBin(): string | null {
-  try {
-    const req = createRequire(import.meta.url);
-    const pkgJsonPath = req.resolve("@mcptoolshop/claude-rules/package.json");
-    const pkg = req("@mcptoolshop/claude-rules/package.json") as {
-      bin?: string | Record<string, string>;
-    };
-    const binRel =
-      typeof pkg.bin === "string" ? pkg.bin : pkg.bin?.["claude-rules"];
-    if (!binRel) return null;
-    const binAbs = join(dirname(pkgJsonPath), binRel);
-    return existsSync(binAbs) ? binAbs : null;
-  } catch {
-    return null;
-  }
-}
-
-export function buildSplitArgv(rulesBin: string, args: string[]): string[] {
-  return [rulesBin, "split", ...args];
 }
 
 function confirm(question: string): Promise<string> {

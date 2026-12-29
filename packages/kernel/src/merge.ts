@@ -7,7 +7,6 @@
  */
 
 import type { LoadoutIndex, LoadoutEntry, MergedIndex, MergeConflict, Budget } from "./types.js";
-import { estimateTokens } from "./tokens.js";
 
 interface LayeredIndex {
   name: string;     // e.g. "global", "org", "project", "task"

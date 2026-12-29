@@ -55,8 +55,7 @@ function lowerDriveVariant(p: string): string {
 function captureLog(fn: () => void): string {
   const orig = console.log;
   const lines: string[] = [];
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  console.log = (msg?: any) => {
+  console.log = (msg?: unknown) => {
     lines.push(String(msg ?? ""));
   };
   try {
@@ -1526,6 +1525,175 @@ test("2e03181b: runRefresh reads each topic file and parses its frontmatter at m
       assert.equal(parseCounts.get("memory"), 1);
       assert.equal(parseCounts.get("alpha"), 1);
       assert.equal(parseCounts.get("beta"), 1);
+    } finally {
+      readSpy.mock.restore();
+      parseSpy.mock.restore();
+    }
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test("b741ab02: corrupt project index recovers hashed .<hash>.bak backup and fails closed (exit 2) when unrecoverable", () => {
+  const sb = makeRefreshSandbox({ valid: true });
+  try {
+    const projRoot = join(sb.dir, "proj-b741");
+    const inRepoStore = join(projRoot, "memory");
+    mkdirSync(inRepoStore, { recursive: true });
+    writeFileSync(
+      join(inRepoStore, "alpha-topic.md"),
+      readFileSync(join(sb.storeDir, "alpha-topic.md"), "utf-8"),
+      "utf-8",
+    );
+    writeFileSync(join(inRepoStore, "MEMORY.md"), readFileSync(sb.memoryMd, "utf-8"), "utf-8");
+
+    const first = runRefresh({ store: inRepoStore, project: projRoot });
+    assert.equal(first.wrote, true);
+    const indexPath = projectDest(projRoot);
+    const validIndexJson = readFileSync(indexPath, "utf-8");
+
+    // 1. Corrupt primary index with ONLY a hashed .<hash>.bak present -> recovers & matches
+    writeFileSync(`${indexPath}.deadbeef.bak`, validIndexJson, "utf-8");
+    writeFileSync(indexPath, "{ broken json", "utf-8");
+    const recovered = runPostWrite({
+      project: projRoot,
+      filePath: join(inRepoStore, "alpha-topic.md"),
+    });
+    assert.equal(recovered.matchedStore, true);
+    assert.equal(recovered.exitCode, 0);
+
+    // 2. Corrupt primary index with NO backup at all -> fails closed with exitCode 2 + diagnostic stderr
+    const projNoBak = join(sb.dir, "proj-nobak");
+    mkdirSync(join(projNoBak, ".claude", "loadout"), { recursive: true });
+    writeFileSync(projectDest(projNoBak), "{ not json", "utf-8");
+    const failNoBak = runPostWrite({
+      project: projNoBak,
+      filePath: join(projNoBak, "README.md"),
+    });
+    assert.equal(failNoBak.exitCode, 2);
+    assert.match(failNoBak.stderr, /\[loadout-os post-write\].*corrupt/i);
+
+    // 3. Corrupt primary index AND corrupt default .bak -> fails closed with exitCode 2
+    writeFileSync(`${projectDest(projNoBak)}.bak`, "{ also broken", "utf-8");
+    const failBadBak = runPostWrite({
+      project: projNoBak,
+      filePath: join(projNoBak, "README.md"),
+    });
+    assert.equal(failBadBak.exitCode, 2);
+    assert.match(failBadBak.stderr, /loadout-os refresh/i);
+
+    // 4. Explicit --store repairs a corrupt index cleanly
+    const repairStore = join(projNoBak, "memory");
+    mkdirSync(repairStore, { recursive: true });
+    writeFileSync(
+      join(repairStore, "alpha-topic.md"),
+      readFileSync(join(sb.storeDir, "alpha-topic.md"), "utf-8"),
+      "utf-8",
+    );
+    writeFileSync(join(repairStore, "MEMORY.md"), readFileSync(sb.memoryMd, "utf-8"), "utf-8");
+    const repaired = runPostWrite({
+      project: projNoBak,
+      store: repairStore,
+      filePath: join(repairStore, "alpha-topic.md"),
+    });
+    assert.equal(repaired.matchedStore, true);
+    assert.equal(repaired.exitCode, 0);
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test("903a453c: unchanged snapshot/mirror skips copyFileSync and fixSummaries reads/parses each topic once", async () => {
+  const { mock } = await import("node:test");
+  const fsMod = await import("node:fs");
+  const { frontmatterHooks } = await import("@mcptoolshop/claude-memories");
+  const sb = makeRefreshSandbox({ valid: true });
+  try {
+    const projRoot = join(sb.dir, "proj-903");
+    const snapDir = join(sb.dir, "snap-903");
+    const mirrorDir = join(sb.dir, "mirror-903.git");
+
+    // 1. First snapshot + mirror run populates snapshotRepo and bare mirror
+    const r1 = runRefresh({
+      store: sb.storeDir,
+      project: projRoot,
+      snapshotRepo: snapDir,
+      mirrorRepo: mirrorDir,
+    });
+    assert.equal(r1.snapshot?.committed, true);
+    assert.equal(r1.snapshot?.mirrored, true);
+
+    // 2. Unchanged second run must skip copyFileSync into snapDir while returning mirrored: true
+    let snapCopies = 0;
+    const origCopy = fsMod.default.copyFileSync.bind(fsMod.default);
+    const copySpy = mock.method(
+      fsMod.default,
+      "copyFileSync",
+      (...args: Parameters<typeof fsMod.default.copyFileSync>) => {
+        if (typeof args[1] === "string" && resolve(args[1]).startsWith(resolve(snapDir))) {
+          snapCopies++;
+        }
+        return origCopy(...args);
+      },
+    );
+    try {
+      const r2 = runRefresh({
+        store: sb.storeDir,
+        project: projRoot,
+        snapshotRepo: snapDir,
+        mirrorRepo: mirrorDir,
+      });
+      assert.equal(r2.snapshot?.committed, false);
+      assert.equal(r2.snapshot?.noChange, true);
+      assert.equal(r2.snapshot?.mirrored, true);
+      assert.equal(snapCopies, 0, "Unchanged snapshot run must skip copyFileSync");
+    } finally {
+      copySpy.mock.restore();
+    }
+
+    // 3. runRefresh with fixSummaries: true reads and parses each topic file only once
+    const topicPath = join(sb.storeDir, "alpha-topic.md");
+    writeFileSync(
+      topicPath,
+      "---\nid: alpha-topic\ndescription: Canonical updated description\nkeywords: [alpha]\npriority: domain\n---\n# Alpha\nBody.\n",
+      "utf-8",
+    );
+    writeFileSync(
+      sb.memoryMd,
+      "# MEMORY\n- [Alpha Topic](alpha-topic.md) — Stale description\n",
+      "utf-8",
+    );
+
+    const norm = (p: string) => (process.platform === "win32" ? resolve(p).toLowerCase() : resolve(p));
+    let topicReads = 0;
+    let topicParses = 0;
+    const origRead = fsMod.default.readFileSync.bind(fsMod.default);
+    const readSpy = mock.method(
+      fsMod.default,
+      "readFileSync",
+      (...args: Parameters<typeof fsMod.default.readFileSync>) => {
+        if (typeof args[0] === "string" && norm(args[0]) === norm(topicPath)) {
+          topicReads++;
+        }
+        return origRead(...args);
+      },
+    );
+    const origParse = frontmatterHooks.parseFrontmatter;
+    const parseSpy = mock.method(frontmatterHooks, "parseFrontmatter", (content: string) => {
+      if (content.includes("id: alpha-topic")) {
+        topicParses++;
+      }
+      return origParse(content);
+    });
+    try {
+      const rFix = runRefresh({
+        store: sb.storeDir,
+        dest: sb.destPath,
+        fixSummaries: true,
+      });
+      assert.equal(rFix.wrote, true);
+      assert.equal(topicReads, 1, `Expected 1 read of topic file during fixSummaries refresh, got ${topicReads}`);
+      assert.equal(topicParses, 1, `Expected 1 frontmatter parse of topic file during fixSummaries refresh, got ${topicParses}`);
     } finally {
       readSpy.mock.restore();
       parseSpy.mock.restore();

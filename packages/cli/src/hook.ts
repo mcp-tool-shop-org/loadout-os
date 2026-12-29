@@ -20,7 +20,6 @@ import { join, resolve, dirname, basename } from "node:path";
 import { tmpdir, homedir } from "node:os";
 
 import {
-  findProjectIndex,
   parseFrontmatter,
   type LoadoutIndex,
 } from "@mcptoolshop/ai-loadout";
@@ -38,9 +37,15 @@ import {
   resolveCanonicalPath,
   isCanonicalPathInsideRoots,
   clampBoardLimit,
+  sanitizeWarningField,
+  createWarningCollector,
+  discoverProjectIndex,
+  loadContainedProjectIndex,
+  collectSessionStartEntries,
   parsePostToolUsePayload,
   resolvePostWriteContext,
   runUserPromptSubmitFast,
+  type ResolvedPostWriteContext,
   type SessionStartOptions,
   type SessionStartResult,
   type PostWriteOptions,
@@ -318,77 +323,38 @@ export function runSessionStart(opts: SessionStartOptions = {}): SessionStartRes
     return runUserPromptSubmitFast(opts);
   }
 
-  const warnings: string[] = [];
+  const warnings = createWarningCollector();
   const injectedFiles: string[] = [];
   const truncatedFiles: string[] = [];
   let refreshedStore = false;
   const nowMs = opts.nowMs ?? Date.now();
 
-  const startDir = opts.project
-    ? resolve(opts.project)
-    : opts.cwd
-      ? resolve(opts.cwd)
-      : process.cwd();
-
-  const envProjectIndex = process.env.AI_LOADOUT_PROJECT_INDEX?.trim();
-  const explicitProject = Boolean(opts.project || envProjectIndex);
-
-  let indexPath: string | null = null;
-  if (envProjectIndex) {
-    indexPath = resolve(envProjectIndex);
-  } else if (opts.project) {
-    indexPath = projectDest(opts.project);
-  } else {
-    indexPath = findProjectIndex(startDir);
-  }
-
-  let loadedIndex: LoadoutIndex | null = null;
-  let indexBaseDir = startDir;
-
-  if (indexPath) {
-    indexBaseDir = dirname(dirname(dirname(indexPath)));
-    if (!existsSync(indexPath)) {
-      if (explicitProject) {
-        warnings.push(
-          `[loadout-os] WARNING: project index not found at ${indexPath}. Run 'loadout-os refresh --project <root> --store <dir>' to build it.`,
-        );
-      }
-    } else {
-      try {
-        const raw = fs.readFileSync(indexPath, "utf-8");
-        const parsed = JSON.parse(raw) as LoadoutIndex;
-        if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.entries)) {
-          warnings.push(
-            `[loadout-os] WARNING: project index at ${indexPath} is malformed (missing entries array).`,
-          );
-        } else {
-          loadedIndex = parsed;
-        }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        warnings.push(
-          `[loadout-os] WARNING: failed to parse project index at ${indexPath}: ${msg}`,
-        );
-      }
-    }
-  }
+  const discovered = discoverProjectIndex(opts);
+  const { indexPath, indexBaseDir, canonicalBaseDir, explicitProject } = discovered;
+  let loadedIndex: LoadoutIndex | null = loadContainedProjectIndex(discovered, warnings);
 
   // 94dbd2de: Compute canonical allowed roots via realpathSync.
   // Explicit --store CLI override adds the configured external store root.
-  const canonicalBaseDir = resolveCanonicalPath(indexBaseDir);
   const allowedRoots: string[] = [canonicalBaseDir];
   let storeDir: string | null = null;
   if (opts.store) {
     storeDir = resolve(opts.store);
     allowedRoots.push(resolveCanonicalPath(storeDir));
-  } else if (loadedIndex?.source) {
-    const derivedStore = dirname(normalizeHookPath(loadedIndex.source, indexBaseDir));
-    if (isCanonicalPathInsideRoots(derivedStore, [canonicalBaseDir], indexBaseDir)) {
-      storeDir = resolve(derivedStore);
-    } else {
+  } else if (loadedIndex && loadedIndex.source !== undefined) {
+    if (typeof loadedIndex.source !== "string" || !loadedIndex.source.trim()) {
       warnings.push(
-        `[loadout-os] WARNING: ignoring external index source outside project root: ${loadedIndex.source} (pass --store to allow an external store).`,
+        `[loadout-os] WARNING: ignoring malformed index source outside project root (pass --store to allow an external store).`,
       );
+    } else {
+      const derivedStore = dirname(normalizeHookPath(loadedIndex.source, indexBaseDir));
+      if (isCanonicalPathInsideRoots(derivedStore, [canonicalBaseDir], indexBaseDir)) {
+        storeDir = resolve(derivedStore);
+      } else {
+        const safeSource = sanitizeWarningField(loadedIndex.source);
+        warnings.push(
+          `[loadout-os] WARNING: ignoring external index source outside project root: ${safeSource} (pass --store to allow an external store).`,
+        );
+      }
     }
   }
 
@@ -402,13 +368,14 @@ export function runSessionStart(opts: SessionStartOptions = {}): SessionStartRes
       });
       if (refreshRes.wrote) {
         refreshedStore = true;
-        const raw = fs.readFileSync(indexPath, "utf-8");
-        loadedIndex = JSON.parse(raw) as LoadoutIndex;
+        loadedIndex = loadContainedProjectIndex(discovered, warnings);
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = sanitizeWarningField(err instanceof Error ? err.message : String(err));
+      const safeStore = sanitizeWarningField(storeDir);
+      const safeIdx = sanitizeWarningField(indexPath);
       warnings.push(
-        `[loadout-os] WARNING: store files in ${storeDir} are newer than ${indexPath} and auto-refresh failed: ${msg}`,
+        `[loadout-os] WARNING: store files in ${safeStore} are newer than ${safeIdx} and auto-refresh failed: ${msg}`,
       );
     }
   }
@@ -417,41 +384,20 @@ export function runSessionStart(opts: SessionStartOptions = {}): SessionStartRes
   const boards: DiscoveredBoard[] = [];
   const seenPaths = new Set<string>();
 
-  if (loadedIndex && Array.isArray(loadedIndex.entries)) {
-    for (const entry of loadedIndex.entries) {
-      if (entry.priority !== "core") continue;
-      if (entry.metadata?.loadout_inject !== "session-start") continue;
-
-      // 94dbd2de: Enforce canonical realpathSync containment inside allowed roots
-      if (!isCanonicalPathInsideRoots(entry.path, allowedRoots, indexBaseDir)) {
-        warnings.push(
-          `[loadout-os] WARNING: rejected session-start entry '${entry.id}' outside project root: ${entry.path}`,
-        );
-        continue;
-      }
-
-      const resolvedPath = resolve(indexBaseDir, entry.path);
-      const normKey = process.platform === "win32" ? resolvedPath.toLowerCase() : resolvedPath;
-      if (seenPaths.has(normKey)) continue;
-      seenPaths.add(normKey);
-
-      const staleMin =
-        typeof entry.metadata?.stale_after_min === "number"
-          ? entry.metadata.stale_after_min
-          : undefined;
-      const entryMaxLines =
-        typeof entry.metadata?.max_lines === "number" ? entry.metadata.max_lines : undefined;
-      const entryMaxBytes =
-        typeof entry.metadata?.max_bytes === "number" ? entry.metadata.max_bytes : undefined;
-
-      boards.push({
-        id: entry.id,
-        filePath: resolvedPath,
-        staleAfterMin: staleMin,
-        maxLines: entryMaxLines,
-        maxBytes: entryMaxBytes,
-      });
-    }
+  for (const candidate of collectSessionStartEntries(
+    loadedIndex,
+    allowedRoots,
+    indexBaseDir,
+    warnings,
+    seenPaths,
+  )) {
+    boards.push({
+      id: candidate.id,
+      filePath: candidate.resolvedPath,
+      staleAfterMin: candidate.staleAfterMin,
+      maxLines: candidate.maxLines,
+      maxBytes: candidate.maxBytes,
+    });
   }
 
   // Fallback: if index was missing/corrupt or had no entries, scan storeDir for session-start files
@@ -465,8 +411,9 @@ export function runSessionStart(opts: SessionStartOptions = {}): SessionStartRes
         const fullPath = join(storeDir, f.name);
         // 94dbd2de: Reject symlinks in fallback store scan pointing outside allowed roots
         if (!isCanonicalPathInsideRoots(fullPath, allowedRoots, storeDir)) {
+          const safeName = sanitizeWarningField(f.name);
           warnings.push(
-            `[loadout-os] WARNING: rejected session-start fallback file outside allowed root: ${f.name}`,
+            `[loadout-os] WARNING: rejected session-start fallback file outside allowed root: ${safeName}`,
           );
           continue;
         }
@@ -488,7 +435,7 @@ export function runSessionStart(opts: SessionStartOptions = {}): SessionStartRes
           ) {
             seenPaths.add(normKey);
             boards.push({
-              id: frontmatter.id,
+              id: sanitizeWarningField(frontmatter.id) || "(unnamed)",
               filePath: fullPath,
               staleAfterMin:
                 typeof frontmatter.metadata?.stale_after_min === "number"
@@ -513,7 +460,7 @@ export function runSessionStart(opts: SessionStartOptions = {}): SessionStartRes
     }
   }
 
-  if (boards.length === 0 && (explicitProject || Boolean(opts.store)) && warnings.length === 0) {
+  if (boards.length === 0 && (explicitProject || Boolean(opts.store)) && warnings.count === 0) {
     warnings.push(
       `[loadout-os] WARNING: no core entry with metadata.loadout_inject: session-start found.`,
     );
@@ -522,9 +469,11 @@ export function runSessionStart(opts: SessionStartOptions = {}): SessionStartRes
   const sections: string[] = [];
 
   for (const board of boards) {
+    const safeBoardPath = sanitizeWarningField(board.filePath);
+    const safeBoardId = sanitizeWarningField(board.id) || "(unnamed)";
     if (!existsSync(board.filePath)) {
       warnings.push(
-        `[loadout-os] WARNING: session-start file missing on disk: ${board.filePath} (entry '${board.id}').`,
+        `[loadout-os] WARNING: session-start file missing on disk: ${safeBoardPath} (entry '${safeBoardId}').`,
       );
       continue;
     }
@@ -536,16 +485,16 @@ export function runSessionStart(opts: SessionStartOptions = {}): SessionStartRes
       const realTarget = normalizeHookPath(realpathSync(board.filePath));
       if (!allowedRoots.some((root) => isPathInsideDir(realTarget, root))) {
         warnings.push(
-          `[loadout-os] WARNING: rejected session-start symlink '${board.id}' escaping project root: ${board.filePath}`,
+          `[loadout-os] WARNING: rejected session-start symlink '${safeBoardId}' escaping project root: ${safeBoardPath}`,
         );
         continue;
       }
       rawContent = fs.readFileSync(board.filePath, "utf-8");
       mtimeMs = statSync(board.filePath).mtimeMs;
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = sanitizeWarningField(err instanceof Error ? err.message : String(err));
       warnings.push(
-        `[loadout-os] WARNING: session-start file unreadable: ${board.filePath} (${msg}).`,
+        `[loadout-os] WARNING: session-start file unreadable: ${safeBoardPath} (${msg}).`,
       );
       continue;
     }
@@ -565,8 +514,9 @@ export function runSessionStart(opts: SessionStartOptions = {}): SessionStartRes
     if (typeof effectiveStaleMin === "number" && effectiveStaleMin > 0) {
       const ageMin = (nowMs - mtimeMs) / 60_000;
       if (ageMin > effectiveStaleMin) {
+        const safeBase = sanitizeWarningField(basename(board.filePath));
         warnings.push(
-          `[loadout-os] WARNING: ${basename(board.filePath)} is stale (${Math.round(ageMin)}m old > threshold ${effectiveStaleMin}m). Refresh ${board.filePath} before acting or compacting.`,
+          `[loadout-os] WARNING: ${safeBase} is stale (${Math.round(ageMin)}m old > threshold ${effectiveStaleMin}m). Refresh ${safeBoardPath} before acting or compacting.`,
         );
       }
     }
@@ -587,9 +537,10 @@ export function runSessionStart(opts: SessionStartOptions = {}): SessionStartRes
     }
   }
 
+  const finalWarnings = warnings.finalize();
   const outParts: string[] = [];
-  if (warnings.length > 0) {
-    outParts.push(warnings.join("\n"));
+  if (finalWarnings.length > 0) {
+    outParts.push(finalWarnings.join("\n"));
   }
   if (sections.length > 0) {
     outParts.push(sections.join("\n"));
@@ -603,7 +554,7 @@ export function runSessionStart(opts: SessionStartOptions = {}): SessionStartRes
   const output = outParts.length > 0 ? joinedOut.slice(0, endIdx) + "\n" : "";
   return {
     output,
-    warnings,
+    warnings: finalWarnings,
     injectedFiles,
     refreshedStore,
     truncatedFiles,
@@ -625,8 +576,18 @@ export function runSessionStart(opts: SessionStartOptions = {}): SessionStartRes
  *   `asyncRewake` — F-10, F-12) with the error details in `stderr`.
  * - A clean edit returns `exitCode: 0` silently.
  */
-export function runPostWrite(opts: PostWriteOptions = {}): PostWriteResult {
-  const ctx = resolvePostWriteContext(opts);
+export function runPostWrite(
+  opts: PostWriteOptions = {},
+  preResolvedCtx?: ResolvedPostWriteContext,
+): PostWriteResult {
+  const ctx = preResolvedCtx ?? resolvePostWriteContext(opts);
+  if (ctx.indexError) {
+    return {
+      matchedStore: false,
+      exitCode: 2,
+      stderr: `[loadout-os post-write] ${ctx.indexError}\n`,
+    };
+  }
   if (!ctx.matchedStore || !ctx.storeDir) {
     return { matchedStore: false, exitCode: 0, stderr: "" };
   }

@@ -12,10 +12,11 @@
   ],
   "//buildOrder": "INTENTIONAL: kernel must build before memories and rules — they import the kernel's built dist. Do NOT 'simplify' build/test/verify to `--workspaces` (npm does not guarantee topo order) or the order breaks. The PowerShell hook smoke-test (apps/hook/smoke-test.ps1) is deliberately NOT in verify: it is Windows/rig-specific and would break Linux CI.",
   "scripts": {
-    "build": "npm run build -w packages/kernel && npm run build -w packages/memories && npm run build -w packages/rules && npm run build -w packages/cli && npm run build -w apps/hook",
+    "build": "npm run build -w packages/kernel && npm run build -w packages/memories && npm run build -w packages/rules && npm run build -w packages/cli && npm run bundle -w packages/cli && npm run build -w apps/hook",
     "typecheck": "npm exec -w packages/kernel -- tsc --noEmit && npm exec -w packages/memories -- tsc --noEmit && npm exec -w packages/rules -- tsc --noEmit && npm exec -w packages/cli -- tsc --noEmit",
-    "test": "npm run test -w packages/kernel && npm run test -w packages/memories && npm run test -w packages/rules && npm run test -w packages/cli",
-    "verify": "npm run build && npm run verify -w packages/kernel && npm run verify -w packages/memories && npm run verify -w packages/rules && npm run verify -w packages/cli"
+    "lint": "eslint --max-warnings 0",
+    "test": "npm run test -w packages/kernel && npm run test -w packages/memories && npm run test -w packages/rules && npm run test -w packages/cli && npm run test -w apps/hook",
+    "verify": "npm run build && npm run lint && npm run verify -w packages/kernel && npm run verify -w packages/memories && npm run verify -w packages/rules && npm run verify -w packages/cli && npm run test -w apps/hook"
   },
   "engines": {
     "node": ">=20"
@@ -25,6 +26,11 @@
     "minimatch": "^11.0.5"
   },
   "devDependencies": {
-    "fast-check": "^4.11.0"
+    "@eslint/js": "^9.22.0",
+    "@types/node": "^22.0.0",
+    "eslint": "^9.22.0",
+    "fast-check": "^4.11.0",
+    "typescript": "^5.8.0",
+    "typescript-eslint": "^8.26.0"
   }
 }
