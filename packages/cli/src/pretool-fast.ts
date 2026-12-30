@@ -145,6 +145,32 @@ export function parsePreToolStdin(rawStdin: string): PreToolStdinPayload {
 
 // ── Bash Command Parser ───────────────────────────────────────
 
+// The word, nesting and heredoc scanners must consume the same span.
+// Decoded characters are literal data, never shell syntax to tokenize again.
+function ansiEnd(src: string, start: number): number {
+  for (let i = start; i < src.length; i++) {
+    if (src[i] === "\\") i++;
+    else if (src[i] === "'") return i;
+  }
+  return -1;
+}
+
+const ANSI_ESCAPES: Record<string, string> = {
+  a: "\x07", b: "\b", e: "\x1b", E: "\x1b", f: "\f", n: "\n", r: "\r",
+  t: "\t", v: "\v", "\\": "\\", "'": "'", '"': '"', "?": "?",
+};
+
+function decodeAnsiWord(word: string): string {
+  return word.replace(/\\([0-7]{1,3}|x[\da-fA-F]{1,2}|u[\da-fA-F]{1,4}|U[\da-fA-F]{1,8}|c[^\n]|.)/g,
+    (raw, code: string) => {
+      if (code[0] === "c" && code.length === 2) return String.fromCharCode(code.charCodeAt(1) & 31);
+      if (/^[0-7]/.test(code)) return String.fromCharCode(parseInt(code, 8) & 255);
+      if (code.length === 1) return ANSI_ESCAPES[code] ?? raw;
+      const point = parseInt(code.slice(1), 16);
+      return point <= 0x10ffff ? String.fromCodePoint(point) : raw;
+    }).split("\0", 1)[0];
+}
+
 function unquoteToken(raw: string): string {
   let out = "";
   let inSingle = false;
@@ -172,7 +198,12 @@ function unquoteToken(raw: string): string {
       }
       continue;
     }
-    if (ch === "'") {
+    if (ch === "$" && raw[i + 1] === "'") {
+      const end = ansiEnd(raw, i + 2);
+      out += decodeAnsiWord(raw.slice(i + 2, end < 0 ? raw.length : end));
+      if (end < 0) break;
+      i = end;
+    } else if (ch === "'") {
       inSingle = true;
     } else if (ch === '"') {
       inDouble = true;
@@ -204,6 +235,7 @@ function extractHeredocs(raw: string): {
   let hasHeredoc = false;
 
   let i = 0;
+  let continuingAnsi = false;
   while (i < lines.length) {
     const line = lines[i];
     keptLines.push(line);
@@ -214,6 +246,13 @@ function extractHeredocs(raw: string): {
     const doubleQuoteStack: boolean[] = [];
     for (let c = 0; c < line.length; c++) {
       const ch = line[c];
+      if (continuingAnsi || (!inSingle && !inDouble && ch === "$" && line[c + 1] === "'")) {
+        const end = ansiEnd(line, continuingAnsi ? c : c + 2);
+        continuingAnsi = end < 0;
+        if (continuingAnsi) break;
+        c = end;
+        continue;
+      }
       if (ch === "\\" && !inSingle && c + 1 < line.length) {
         c++;
         continue;
@@ -283,6 +322,12 @@ function findMatchingParen(src: string, startAfterOpen: number): number {
   let inDouble = false;
   for (let i = startAfterOpen; i < src.length; i++) {
     const ch = src[i];
+    if (!inSingle && !inDouble && ch === "$" && src[i + 1] === "'") {
+      const end = ansiEnd(src, i + 2);
+      if (end < 0) return -1;
+      i = end;
+      continue;
+    }
     if (ch === "\\" && !inSingle && i + 1 < src.length) {
       i++;
       continue;
@@ -485,6 +530,15 @@ export function parseBashCommand(
       }
       currentToken += ch;
       i++;
+      continue;
+    }
+
+    if (ch === "$" && s[i + 1] === "'") {
+      const end = ansiEnd(s, i + 2);
+      if (end < 0) hasUnclosedQuote = true;
+      const next = end < 0 ? s.length : end + 1;
+      currentToken += s.slice(i, next);
+      i = next;
       continue;
     }
 
