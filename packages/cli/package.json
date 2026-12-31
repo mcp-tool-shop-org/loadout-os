@@ -33,7 +33,7 @@
     "@mcptoolshop/ai-loadout": "^1.4.3",
     "@mcptoolshop/claude-memories": "^1.0.3",
     "@mcptoolshop/claude-rules": "^1.2.2",
-    "esbuild": "^0.28.1",
+    "esbuild": "^0.28.2",
     "c8": "^11"
   },
   "engines": {
