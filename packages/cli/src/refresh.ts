@@ -21,6 +21,7 @@ import fs, {
   renameSync,
   mkdirSync,
   readdirSync,
+  realpathSync,
   unlinkSync,
   openSync,
   closeSync,
@@ -773,6 +774,56 @@ export function rewritePathsAbsolute(
   };
 }
 
+function canonicalDirOrResolved(p: string): string {
+  const abs = resolve(p);
+  if (!existsSync(abs)) return abs;
+  try {
+    return realpathSync(abs);
+  } catch {
+    return abs;
+  }
+}
+
+/**
+ * Rewrite entry paths for a project-scoped index (`<project>/.claude/loadout/index.json`).
+ *
+ * When a target file resolves canonically inside `projectRoot`, emit a clean
+ * project-root-relative forward-slash path (e.g. `memory/topic.md`) so the
+ * project index stays portable and passes `loadout-hook.mjs` containment checks.
+ * When the configured store lives outside `projectRoot` (e.g. shared external store),
+ * preserve the absolute resolved path.
+ */
+export function rewritePathsForProject(
+  index: MemoryIndex,
+  storeRoot: string,
+  projectRoot: string,
+  memoryMd: string,
+): { index: MemoryIndex & { source_store?: string }; pathsRewritten: number } {
+  const canonProject = canonicalDirOrResolved(projectRoot);
+  let pathsRewritten = 0;
+  const entries = index.entries.map((e) => {
+    const absTarget = isAbsolute(e.path) ? resolve(e.path) : resolve(storeRoot, e.path);
+    const canonTarget = canonicalDirOrResolved(absTarget);
+    const rel = relative(canonProject, canonTarget);
+    const insideProject =
+      Boolean(rel) && rel !== "." && !rel.startsWith("..") && !isAbsolute(rel);
+    const nextPath = insideProject ? rel.replace(/\\/g, "/") : absTarget;
+    if (nextPath !== e.path) {
+      pathsRewritten++;
+    }
+    return { ...e, path: nextPath };
+  });
+  return {
+    index: {
+      ...index,
+      entries,
+      source: memoryMd,
+      source_store: resolve(storeRoot),
+    },
+    pathsRewritten,
+  };
+}
+
 /**
  * Extract the recorded source store directory from a parsed index JSON object,
  * if `source_store` or `source` (`<store>/MEMORY.md`) was recorded.
@@ -955,11 +1006,9 @@ export function runRefresh(opts: RefreshOptions): RefreshResult {
     }
 
     // ── (c) path-rewrite (compute always; write only when not dry-run) ──
-    const { index: rewritten, pathsRewritten } = rewritePathsAbsolute(
-      storeIndex,
-      store,
-      memoryMd,
-    );
+    const { index: rewritten, pathsRewritten } = project
+      ? rewritePathsForProject(storeIndex, store, project, memoryMd)
+      : rewritePathsAbsolute(storeIndex, store, memoryMd);
     const destJson = JSON.stringify(rewritten, null, 2) + "\n";
     const storeJson =
       JSON.stringify({ ...storeIndex, source_store: resolve(store) }, null, 2) +

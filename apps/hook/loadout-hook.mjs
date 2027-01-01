@@ -36,6 +36,8 @@ const MAX_ENTRIES = 5;
 const FAIR_SHARE_PER_LAYER = 3;
 const MAX_LINE_CHARS = 180;
 const MAX_PATH_CHARS = 150;
+const MAX_TRUSTED_ABS_PATH_CHARS = 260;
+const PROFILES_PATH = resolve(GLOBAL_DIR, 'profiles.json');
 // Minimum match score for a DOMAIN entry to be injected. Core entries (score 1.0)
 // always pass. Re-calibrated 2026-06-16 for the NEW recall-aware scoring in the
 // inlined kernel matcher: score = max(coverage, matched/ABSOLUTE_K=5) + patternBonus.
@@ -90,42 +92,158 @@ function sanitizeField(s) {
     .trim();
 }
 
-function isSafeProjectPath(rawPath, projectRoot) {
-  if (typeof rawPath !== 'string') return false;
-  if (/[\r\n\x00-\x1f\x7f]/.test(rawPath)) return false;
-  const p = rawPath.trim();
-  if (!p || p.length > MAX_PATH_CHARS) return false;
-  if (p === '~' || p.startsWith('~/') || p.startsWith('~\\')) return false;
-  if (isAbsolute(p) || p.startsWith('/') || p.startsWith('\\') || /^[a-zA-Z]:/.test(p)) {
-    return false;
-  }
-
-  let canonicalRoot;
+function canonicalPath(p) {
+  const abs = resolve(p);
+  if (!existsSync(abs)) return abs;
   try {
-    canonicalRoot = existsSync(projectRoot) ? realpathSync(projectRoot) : resolve(projectRoot);
+    return realpathSync(abs);
   } catch {
-    canonicalRoot = resolve(projectRoot);
+    return abs;
   }
+}
 
-  const resolvedTarget = resolve(canonicalRoot, p);
-  const rel = relative(canonicalRoot, resolvedTarget);
-  if (!rel || rel === '.' || rel.startsWith('..') || isAbsolute(rel)) {
-    return false;
-  }
+function normalizePrefix(p) {
+  return resolve(p).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+}
 
-  if (existsSync(resolvedTarget)) {
-    try {
-      const realTarget = realpathSync(resolvedTarget);
-      const realRel = relative(canonicalRoot, realTarget);
-      if (!realRel || realRel === '.' || realRel.startsWith('..') || isAbsolute(realRel)) {
-        return false;
+/**
+ * Look up user-configured external store roots for `projectRoot` from the global
+ * ~/.ai-loadout/profiles.json (user-owned, never inside an untrusted repo).
+ * Matches the profiles.json schema parsed by `loadProfileConfig` in `pretool.ts`:
+ *   { profiles: { "<projectPrefix>": { profile: "...", store: "<dir>", stores?: [...], prefixes?: [...], worktrees?: [...] } } }
+ */
+function resolveTrustedProjectStores(projectRoot) {
+  const profilesFile = (process.env.AI_LOADOUT_PROFILES_PATH || '').trim()
+    ? resolve(process.env.AI_LOADOUT_PROFILES_PATH.trim())
+    : PROFILES_PATH;
+  if (!existsSync(profilesFile)) return [];
+  try {
+    const parsed = JSON.parse(readFileSync(profilesFile, 'utf8'));
+    if (!parsed || typeof parsed !== 'object') return [];
+
+    const normProj = normalizePrefix(projectRoot);
+    const normCanonProj = normalizePrefix(canonicalPath(projectRoot));
+    const matchesPrefix = (rawPrefix) => {
+      if (typeof rawPrefix !== 'string' || !rawPrefix.trim()) return -1;
+      const normPrefix = normalizePrefix(rawPrefix);
+      if (!normPrefix) return -1;
+      const hit =
+        normProj === normPrefix ||
+        normProj.startsWith(normPrefix + '/') ||
+        normCanonProj === normPrefix ||
+        normCanonProj.startsWith(normPrefix + '/');
+      return hit ? normPrefix.length : -1;
+    };
+
+    let bestLen = -1;
+    let bestStores = [];
+
+    if (parsed.profiles && typeof parsed.profiles === 'object' && !Array.isArray(parsed.profiles)) {
+      for (const [prefix, val] of Object.entries(parsed.profiles)) {
+        if (!val || typeof val !== 'object' || Array.isArray(val)) continue;
+        const entryStores = [];
+        if (typeof val.store === 'string' && val.store.trim()) {
+          entryStores.push(val.store.trim());
+        }
+        if (Array.isArray(val.stores)) {
+          for (const st of val.stores) {
+            if (typeof st === 'string' && st.trim()) entryStores.push(st.trim());
+          }
+        }
+        if (entryStores.length === 0) continue;
+
+        const candidatePrefixes = [prefix];
+        if (Array.isArray(val.worktrees)) candidatePrefixes.push(...val.worktrees);
+        if (Array.isArray(val.prefixes)) candidatePrefixes.push(...val.prefixes);
+
+        let entryBest = -1;
+        for (const pfx of candidatePrefixes) {
+          const len = matchesPrefix(pfx);
+          if (len > entryBest) entryBest = len;
+        }
+        if (entryBest > bestLen) {
+          bestLen = entryBest;
+          bestStores = entryStores;
+        }
       }
+    }
+
+    if (bestStores.length === 0 && parsed.projectStores && typeof parsed.projectStores === 'object') {
+      for (const [rawPrefix, storeDir] of Object.entries(parsed.projectStores)) {
+        if (typeof storeDir !== 'string' || !storeDir.trim()) continue;
+        const len = matchesPrefix(rawPrefix);
+        if (len > bestLen) {
+          bestLen = len;
+          bestStores = [storeDir.trim()];
+        }
+      }
+    }
+
+    return Array.from(new Set(bestStores.map((s) => canonicalPath(s))));
+  } catch {
+    return [];
+  }
+}
+
+function checkContainment(targetPath, rootDir) {
+  const rel = relative(rootDir, targetPath);
+  if (!rel || rel === '.' || rel.startsWith('..') || isAbsolute(rel)) {
+    return { inside: false, rel: '' };
+  }
+  if (existsSync(targetPath)) {
+    try {
+      const realTarget = realpathSync(targetPath);
+      const realRel = relative(rootDir, realTarget);
+      if (!realRel || realRel === '.' || realRel.startsWith('..') || isAbsolute(realRel)) {
+        return { inside: false, rel: '' };
+      }
+      return { inside: true, rel: realRel.replace(/\\/g, '/') };
     } catch {
-      return false;
+      return { inside: false, rel: '' };
+    }
+  }
+  return { inside: true, rel: rel.replace(/\\/g, '/') };
+}
+
+function validateProjectPath(rawPath, projectRoot, trustedStoreRoots) {
+  if (typeof rawPath !== 'string') return { safe: false };
+  if (/[\r\n\x00-\x1f\x7f]/.test(rawPath)) return { safe: false };
+  const p = rawPath.trim();
+  if (!p) return { safe: false };
+  if (p === '~' || p.startsWith('~/') || p.startsWith('~\\')) return { safe: false };
+
+  const canonicalRoot = canonicalPath(projectRoot);
+  const looksAbsolute =
+    isAbsolute(p) || p.startsWith('/') || p.startsWith('\\') || /^[a-zA-Z]:/.test(p);
+
+  if (!looksAbsolute) {
+    if (p.length > MAX_PATH_CHARS) return { safe: false };
+    const resolvedTarget = resolve(canonicalRoot, p);
+    const check = checkContainment(resolvedTarget, canonicalRoot);
+    return check.inside ? { safe: true, normalizedPath: p } : { safe: false };
+  }
+
+  // Absolute path: allow only if canonically contained within projectRoot
+  // (normalized to project-relative) or within a user-configured external store
+  // from ~/.ai-loadout/profiles.json. Untrusted out-of-root absolute paths are dropped.
+  const absTarget = resolve(p);
+  const inProject = checkContainment(absTarget, canonicalRoot);
+  if (inProject.inside) {
+    if (inProject.rel.length > MAX_PATH_CHARS) return { safe: false };
+    return { safe: true, normalizedPath: inProject.rel };
+  }
+
+  if (Array.isArray(trustedStoreRoots) && trustedStoreRoots.length > 0) {
+    if (p.length > MAX_TRUSTED_ABS_PATH_CHARS) return { safe: false };
+    for (const trustedStoreRoot of trustedStoreRoots) {
+      const inTrustedStore = checkContainment(absTarget, trustedStoreRoot);
+      if (inTrustedStore.inside) {
+        return { safe: true, normalizedPath: p };
+      }
     }
   }
 
-  return true;
+  return { safe: false };
 }
 
 function formatPointerLine(r) {
@@ -320,15 +438,25 @@ async function main() {
   const eligible = (results || []).filter(
     r => r && r.entry && r.entry.priority !== 'manual' && !isSessionStartInjected(r.entry)
   );
+  const trustedStoreRoots = resolveTrustedProjectStores(projectRoot);
   const aboveFloor = eligible.filter(r => r.score >= HOOK_MIN_SCORE);
-  const validated = aboveFloor.filter(r => {
-    if (getLayer(r) !== 'project') return true;
-    if (!isSafeProjectPath(r.entry.path, projectRoot)) {
-      debug(`skipped project entry '${sanitizeField(r.entry.id)}' with invalid or out-of-root path`);
-      return false;
+  const validated = [];
+  for (const r of aboveFloor) {
+    if (getLayer(r) !== 'project') {
+      validated.push(r);
+      continue;
     }
-    return true;
-  });
+    const check = validateProjectPath(r.entry.path, projectRoot, trustedStoreRoots);
+    if (!check.safe) {
+      debug(`skipped project entry '${sanitizeField(r.entry.id)}' with invalid or out-of-root path`);
+      continue;
+    }
+    if (check.normalizedPath && check.normalizedPath !== r.entry.path) {
+      validated.push({ ...r, entry: { ...r.entry, path: check.normalizedPath } });
+    } else {
+      validated.push(r);
+    }
+  }
   const top = selectTopEntries(validated, provenance);
 
   if (top.length === 0) {
