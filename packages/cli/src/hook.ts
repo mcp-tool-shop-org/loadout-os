@@ -35,6 +35,7 @@ import {
   normalizeHookPath,
   isPathInsideDir,
   resolveCanonicalPath,
+  resolveTrustedProjectStores,
   isCanonicalPathInsideRoots,
   clampBoardLimit,
   sanitizeWarningField,
@@ -333,9 +334,11 @@ export function runSessionStart(opts: SessionStartOptions = {}): SessionStartRes
   const { indexPath, indexBaseDir, canonicalBaseDir, explicitProject } = discovered;
   let loadedIndex: LoadoutIndex | null = loadContainedProjectIndex(discovered, warnings);
 
-  // 94dbd2de: Compute canonical allowed roots via realpathSync.
-  // Explicit --store CLI override adds the configured external store root.
-  const allowedRoots: string[] = [canonicalBaseDir];
+  // 94dbd2de + 945693ea: Compute canonical allowed roots via realpathSync,
+  // including user-configured external stores from ~/.ai-loadout/profiles.json.
+  // Explicit --store CLI override also adds the configured external store root.
+  const trustedStores = resolveTrustedProjectStores(indexBaseDir, opts.profilesPath);
+  const allowedRoots: string[] = [canonicalBaseDir, ...trustedStores];
   let storeDir: string | null = null;
   if (opts.store) {
     storeDir = resolve(opts.store);
@@ -347,7 +350,7 @@ export function runSessionStart(opts: SessionStartOptions = {}): SessionStartRes
       );
     } else {
       const derivedStore = dirname(normalizeHookPath(loadedIndex.source, indexBaseDir));
-      if (isCanonicalPathInsideRoots(derivedStore, [canonicalBaseDir], indexBaseDir)) {
+      if (isCanonicalPathInsideRoots(derivedStore, allowedRoots, indexBaseDir)) {
         storeDir = resolve(derivedStore);
       } else {
         const safeSource = sanitizeWarningField(loadedIndex.source);

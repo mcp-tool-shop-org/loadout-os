@@ -18,7 +18,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { dispatchAsync } from "../bin.js";
@@ -414,6 +414,244 @@ describe("73e0a285 + 2a8ea15e + cd576105: shipped binary, symlink entrypoint, an
       console.log = origLog;
       process.exitCode = origExitCode;
       sb.cleanup();
+    }
+  });
+
+  it("52f4bf12: dispatchAsync and shipped dist/loadout-os.js cover hook fast paths, matched-store post-write, pre-tool enforcement, session-start/pre-compact, and hook test", async () => {
+    const root = mkdtempSync(join(tmpdir(), "lo-bin-hooks-"));
+    const origLog = console.log;
+    const origStdoutWrite = process.stdout.write.bind(process.stdout);
+    const origStderrWrite = process.stderr.write.bind(process.stderr);
+    const origExitCode = process.exitCode;
+
+    const runInProc = async (
+      args: string[],
+      stdin?: string,
+    ): Promise<{ logs: string; stdout: string; stderr: string; exitCode: number | string | undefined }> => {
+      const logLines: string[] = [];
+      let stdoutBuf = "";
+      let stderrBuf = "";
+      process.exitCode = 0;
+      console.log = (...a: unknown[]) => logLines.push(a.join(" "));
+      process.stdout.write = ((chunk: string | Uint8Array) => {
+        stdoutBuf += Buffer.isBuffer(chunk) ? chunk.toString("utf-8") : String(chunk);
+        return true;
+      }) as typeof process.stdout.write;
+      process.stderr.write = ((chunk: string | Uint8Array) => {
+        stderrBuf += Buffer.isBuffer(chunk) ? chunk.toString("utf-8") : String(chunk);
+        return true;
+      }) as typeof process.stderr.write;
+      try {
+        await dispatchAsync(args, stdin !== undefined ? { stdin } : undefined);
+      } finally {
+        console.log = origLog;
+        process.stdout.write = origStdoutWrite;
+        process.stderr.write = origStderrWrite;
+      }
+      return { logs: logLines.join("\n"), stdout: stdoutBuf, stderr: stderrBuf, exitCode: process.exitCode };
+    };
+
+    try {
+      const logPath = join(root, "decisions.jsonl");
+      const profilesPath = join(root, "profiles.json");
+      const proj = join(root, "proj");
+      const store = join(proj, "memory");
+      mkdirSync(store, { recursive: true });
+      const storePosix = store.replaceAll("\\", "/");
+      writeFileSync(
+        profilesPath,
+        JSON.stringify({
+          profiles: { [proj]: { profile: "docs", store: storePosix } },
+          rules: { "memory-shell-write": { action: { docs: "block", default: "block" } } },
+        }),
+        "utf-8",
+      );
+
+      // 1. hook pre-tool via dispatchAsync: read-only tool, read-only Bash, invalid payloads, invalid mode, and enforced block
+      const roTool = await runInProc(
+        ["hook", "pre-tool", "--log", logPath, "--profiles", profilesPath],
+        JSON.stringify({ tool_name: "Read", tool_input: { file_path: "README.md" } }),
+      );
+      assert.equal(roTool.exitCode, 0);
+      assert.equal(roTool.stdout, "");
+      assert.equal(existsSync(logPath), false);
+
+      const roBash = await runInProc(
+        ["hook", "pre-tool", "--log", logPath, "--profiles", profilesPath],
+        JSON.stringify({ tool_name: "Bash", tool_input: { command: "git status" } }),
+      );
+      assert.equal(roBash.exitCode, 0);
+      assert.equal(existsSync(logPath), false);
+
+      // Malformed / edge-case stdin payloads fall through to runPreTool (error_open, exit 0)
+      for (const badStdin of ["", "{not-json", "[]", "{}", JSON.stringify({ tool_name: "Bash", tool_input: [] })]) {
+        const res = await runInProc(["hook", "pre-tool", "--log", logPath, "--profiles", profilesPath], badStdin);
+        assert.equal(res.exitCode, 0);
+      }
+      assert.ok(existsSync(logPath));
+
+      // Invalid --mode falls through to runPreTool
+      const badMode = await runInProc(
+        ["hook", "pre-tool", "--mode", "bogus", "--log", logPath, "--profiles", profilesPath],
+        JSON.stringify({ tool_name: "Read", tool_input: {} }),
+      );
+      assert.equal(badMode.exitCode, 0);
+
+      // Enforced block rule -> exitCode 2 + stderr message (in-process AND bundled binary)
+      const blockPayload = JSON.stringify({
+        tool_name: "Bash",
+        tool_input: { command: `printf test > '${storePosix}/BOARD.md'` },
+        cwd: proj,
+      });
+      const blockedInProc = await runInProc(
+        ["hook", "pre-tool", "--mode", "enforce", "--log", logPath, "--profiles", profilesPath],
+        blockPayload,
+      );
+      assert.equal(blockedInProc.exitCode, 2);
+      assert.ok(blockedInProc.stderr.length > 0);
+
+      const blockedBin = spawnSync(
+        process.execPath,
+        [BUNDLED_BIN, "hook", "pre-tool", "--mode", "enforce", "--log", logPath, "--profiles", profilesPath],
+        { input: blockPayload, encoding: "utf-8", env: { ...process.env, NODE_TEST_CONTEXT: "" } },
+      );
+      assert.equal(blockedBin.status, 2);
+      assert.ok(blockedBin.stderr.length > 0);
+
+      // 2. hook post-write via dispatchAsync AND bundled binary: outside-store, matched-store clean refresh, validation failure, corrupt index
+      const boardPath = join(store, "BOARD.md");
+      writeFileSync(
+        boardPath,
+        "---\nname: board\ndescription: Project board\npriority: core\nmetadata:\n  loadout_inject: session-start\n---\n# Board\n- Ready\n",
+        "utf-8",
+      );
+      writeFileSync(join(store, "MEMORY.md"), "# Memory\n- [Board](BOARD.md) — Project board\n", "utf-8");
+      runRefresh({ store, project: proj });
+
+      // Outside-store early exit
+      const outsidePw = await runInProc(
+        ["hook", "post-write", "--project", proj, "--file", join(proj, "src", "app.ts")],
+        "{}",
+      );
+      assert.equal(outsidePw.exitCode, 0);
+
+      // Matched-store clean edit -> refreshes project index via bin.ts -> hook.js
+      const topicB = join(store, "topic-b.md");
+      writeFileSync(topicB, "---\nname: Topic B\ndescription: Second topic\n---\n# Topic B\n", "utf-8");
+      writeFileSync(
+        join(store, "MEMORY.md"),
+        "# Memory\n- [Board](BOARD.md) — Project board\n- [Topic B](topic-b.md) — Second topic\n",
+        "utf-8",
+      );
+      const matchedPw = await runInProc(
+        ["hook", "post-write", "--project", proj, "--file", topicB],
+        "{}",
+      );
+      assert.equal(matchedPw.exitCode, 0, matchedPw.stderr);
+      const idxAfter = JSON.parse(readFileSync(projectDest(proj), "utf-8")) as { entries: Array<{ id: string }> };
+      assert.ok(idxAfter.entries.some((e) => e.id === "topic-b"));
+
+      // Matched-store clean edit via shipped dist/loadout-os.js binary
+      const matchedBin = spawnSync(
+        process.execPath,
+        [BUNDLED_BIN, "hook", "post-write", "--project", proj, "--file", topicB],
+        { input: "{}", encoding: "utf-8" },
+      );
+      assert.equal(matchedBin.status, 0, matchedBin.stderr);
+
+      // Matched-store validation error (broken link) -> exitCode 2 + stderr (in-process AND bundled binary)
+      writeFileSync(
+        join(store, "MEMORY.md"),
+        "# Memory\n- [Broken](does-not-exist.md) — Missing file\n",
+        "utf-8",
+      );
+      const invalidPw = await runInProc(
+        ["hook", "post-write", "--project", proj, "--file", topicB],
+        "{}",
+      );
+      assert.equal(invalidPw.exitCode, 2);
+      assert.match(invalidPw.stderr, /\[loadout-os post-write\]/);
+
+      const invalidBin = spawnSync(
+        process.execPath,
+        [BUNDLED_BIN, "hook", "post-write", "--project", proj, "--file", topicB],
+        { input: "{}", encoding: "utf-8" },
+      );
+      assert.equal(invalidBin.status, 2);
+      assert.match(invalidBin.stderr, /\[loadout-os post-write\]/);
+
+      // Restore valid MEMORY.md and test corrupt index fail-closed via dispatchAsync
+      writeFileSync(
+        join(store, "MEMORY.md"),
+        "# Memory\n- [Board](BOARD.md) — Project board\n- [Topic B](topic-b.md) — Second topic\n",
+        "utf-8",
+      );
+      for (const f of readdirSync(dirname(projectDest(proj)))) {
+        if (f.endsWith(".bak")) rmSync(join(dirname(projectDest(proj)), f), { force: true });
+      }
+      writeFileSync(projectDest(proj), "{ corrupt", "utf-8");
+      const corruptPw = await runInProc(
+        ["hook", "post-write", "--project", proj, "--file", topicB],
+        "{}",
+      );
+      assert.equal(corruptPw.exitCode, 2);
+      assert.match(corruptPw.stderr, /\[loadout-os post-write\]/);
+
+      // Restore valid project index for session-start / pre-compact tests
+      runRefresh({ store, project: proj });
+
+      // 3. hook session-start & pre-compact via dispatchAsync (text, --json, --user-prompt-submit, stdin prompt payload)
+      const ssText = await runInProc(["hook", "session-start", "--project", proj], "{}");
+      assert.equal(ssText.exitCode, 0);
+      assert.ok(ssText.stdout.includes("BOARD.md"));
+
+      const ssJson = await runInProc(["hook", "session-start", "--project", proj, "--json"], "{}");
+      assert.equal(ssJson.exitCode, 0);
+      assert.equal(JSON.parse(ssJson.logs).injectedFiles.length, 1);
+
+      const upsFast = await runInProc(
+        ["hook", "session-start", "--project", proj, "--user-prompt-submit", "--json"],
+        "{}",
+      );
+      assert.equal(upsFast.exitCode, 0);
+      assert.deepEqual(JSON.parse(upsFast.logs).injectedFiles, []);
+
+      const upsFromStdin = await runInProc(
+        ["hook", "session-start", "--json"],
+        JSON.stringify({ prompt: "hello", cwd: proj }),
+      );
+      assert.equal(upsFromStdin.exitCode, 0);
+      assert.equal(JSON.parse(upsFromStdin.logs).injectedFiles.length, 1);
+
+      const pcRes = await runInProc(["hook", "pre-compact", "--project", proj, "--json"], "{}");
+      assert.equal(pcRes.exitCode, 0);
+
+      // 4. hook test via dispatchAsync AND bundled binary (absent hook -> exitCode 1; help dispatch)
+      const absentHookJson = await runInProc(["hook", "test", "--repo-root", root, "--json"]);
+      assert.equal(absentHookJson.exitCode, 1);
+      assert.equal(JSON.parse(absentHookJson.logs).ran, false);
+
+      const absentHookText = await runInProc(["hook", "test", "--repo-root", root]);
+      assert.equal(absentHookText.exitCode, 1);
+
+      const absentHookBin = spawnSync(
+        process.execPath,
+        [BUNDLED_BIN, "hook", "test", "--repo-root", root, "--json"],
+        { encoding: "utf-8" },
+      );
+      assert.equal(absentHookBin.status, 1);
+      assert.equal(JSON.parse(absentHookBin.stdout).ran, false);
+
+      // Help interception branch in dispatchAsync
+      const helpRes = await runInProc(["hook", "pre-tool", "--help"]);
+      assert.equal(helpRes.exitCode, 0);
+      assert.ok(helpRes.logs.includes("pre-tool"));
+    } finally {
+      console.log = origLog;
+      process.stdout.write = origStdoutWrite;
+      process.stderr.write = origStderrWrite;
+      process.exitCode = origExitCode;
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });

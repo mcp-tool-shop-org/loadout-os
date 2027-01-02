@@ -876,17 +876,19 @@ export function resolveStoreForProject(
   try {
     const pc = loadProfileConfig(profilesPath);
     const normProj = normalizePreToolPath(projectRoot).toLowerCase();
-    if (!normProj) return null;
+    const normCanonProj = normalizePreToolPath(canonicalDirOrResolved(projectRoot)).toLowerCase();
+    if (!normProj && !normCanonProj) return null;
 
     let bestStore: string | null = null;
     let bestLen = -1;
     for (const [rawPrefix, storeDir] of Object.entries(pc.projectStores ?? {})) {
       const normPrefix = normalizePreToolPath(rawPrefix).toLowerCase();
       if (!normPrefix) continue;
-      if (
-        (normProj === normPrefix || normProj.startsWith(normPrefix + "/")) &&
-        normPrefix.length > bestLen
-      ) {
+      const hit =
+        (Boolean(normProj) && (normProj === normPrefix || normProj.startsWith(normPrefix + "/"))) ||
+        (Boolean(normCanonProj) &&
+          (normCanonProj === normPrefix || normCanonProj.startsWith(normPrefix + "/")));
+      if (hit && normPrefix.length > bestLen) {
         bestLen = normPrefix.length;
         bestStore = storeDir;
       }

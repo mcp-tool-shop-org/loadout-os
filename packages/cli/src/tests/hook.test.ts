@@ -2079,4 +2079,135 @@ describe("Part D: loadout-os hook post-write", () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  test("945693ea: CLI session-start, fast UserPromptSubmit, and post-write trust external profile stores including worktree aliases", async () => {
+    const {
+      resolveTrustedProjectStores,
+      resolvePostWriteContext,
+      runUserPromptSubmitFast,
+    } = await import("../hook-fast.js");
+    const root = mkdtempSync(join(tmpdir(), "loadout-945693ea-"));
+    try {
+      const mainRepo = join(root, "repo-main");
+      const worktreeDir = join(root, "worktrees", "feature-branch");
+      const prefixAliasDir = join(root, "aliases", "repo-alias");
+      const extStore = join(root, "external-memory-store");
+      mkdirSync(mainRepo, { recursive: true });
+      mkdirSync(worktreeDir, { recursive: true });
+      mkdirSync(prefixAliasDir, { recursive: true });
+      mkdirSync(extStore, { recursive: true });
+
+      const boardPath = join(extStore, "BOARD.md");
+      writeFileSync(
+        boardPath,
+        [
+          "---",
+          "name: shared-board",
+          "description: Shared project board",
+          "priority: core",
+          "metadata:",
+          "  loadout_inject: session-start",
+          "  stale_after_min: 30",
+          "---",
+          "# Shared Board",
+          "- Active task: external store verification",
+          "",
+        ].join("\n"),
+        "utf-8",
+      );
+      writeFileSync(
+        join(extStore, "MEMORY.md"),
+        "# Memory\n- [Shared Board](BOARD.md) — Shared project board\n",
+        "utf-8",
+      );
+
+      const profilesPath = join(root, "profiles.json");
+      writeFileSync(
+        profilesPath,
+        JSON.stringify(
+          {
+            profiles: {
+              [mainRepo]: {
+                profile: "default",
+                store: extStore,
+                worktrees: [worktreeDir],
+                prefixes: [prefixAliasDir],
+              },
+            },
+          },
+          null,
+          2,
+        ),
+        "utf-8",
+      );
+
+      // 1. resolveTrustedProjectStores resolves external store for main repo, worktree, and prefix alias
+      assert.equal(resolveTrustedProjectStores(mainRepo, profilesPath).length, 1);
+      assert.equal(resolveTrustedProjectStores(worktreeDir, profilesPath).length, 1);
+      assert.equal(resolveTrustedProjectStores(prefixAliasDir, profilesPath).length, 1);
+      assert.deepEqual(resolveTrustedProjectStores(join(root, "other-repo"), profilesPath), []);
+      assert.deepEqual(resolveTrustedProjectStores(mainRepo, join(root, "missing.json")), []);
+
+      // Also supports legacy projectStores fallback map
+      const legacyProfiles = join(root, "legacy-profiles.json");
+      writeFileSync(
+        legacyProfiles,
+        JSON.stringify({ projectStores: { [worktreeDir]: extStore } }),
+        "utf-8",
+      );
+      assert.equal(resolveTrustedProjectStores(worktreeDir, legacyProfiles).length, 1);
+
+      // 2. Refresh project index for the linked worktree WITHOUT --store (uses profiles.json worktree alias)
+      const refRes = runRefresh({ project: worktreeDir, profilesPath });
+      assert.equal(refRes.wrote, true);
+      assert.equal(resolve(refRes.store), resolve(extStore));
+
+      // 3. runSessionStart injects BOARD.md from the configured external store with ZERO warnings
+      const ssRes = runSessionStart({ project: worktreeDir, profilesPath });
+      assert.deepEqual(ssRes.warnings, [], `Unexpected warnings: ${JSON.stringify(ssRes.warnings)}`);
+      assert.equal(ssRes.injectedFiles.length, 1);
+      assert.ok(ssRes.output.includes("Active task: external store verification"));
+
+      // 4. runUserPromptSubmitFast accepts external profile store and reports staleness when stale
+      const nowMs = Date.now();
+      const staleTime = new Date(nowMs - 90 * 60_000);
+      utimesSync(boardPath, staleTime, staleTime);
+      const fastRes = runUserPromptSubmitFast({ project: worktreeDir, profilesPath, nowMs });
+      assert.ok(
+        fastRes.warnings.some((w) => w.includes("BOARD.md is stale")),
+        `Expected stale warning, got: ${JSON.stringify(fastRes.warnings)}`,
+      );
+      assert.equal(
+        fastRes.warnings.some((w) => w.includes("outside project root")),
+        false,
+        `Must not reject configured external profile store: ${JSON.stringify(fastRes.warnings)}`,
+      );
+
+      // 5. resolvePostWriteContext & runPostWrite trust edits inside the configured external store
+      const pwCtx = resolvePostWriteContext({
+        project: worktreeDir,
+        profilesPath,
+        filePath: boardPath,
+      });
+      assert.equal(pwCtx.matchedStore, true);
+      assert.equal(resolve(pwCtx.storeDir!), resolve(extStore));
+
+      const pwRes = runPostWrite({
+        project: worktreeDir,
+        profilesPath,
+        filePath: boardPath,
+      });
+      assert.equal(pwRes.matchedStore, true);
+      assert.equal(pwRes.exitCode, 0);
+
+      // 6. Unconfigured external store is still rejected when not in profiles.json
+      const emptyProfiles = join(root, "empty-profiles.json");
+      writeFileSync(emptyProfiles, JSON.stringify({ profiles: {} }), "utf-8");
+      const ssUntrusted = runSessionStart({ project: worktreeDir, profilesPath: emptyProfiles });
+      assert.equal(ssUntrusted.injectedFiles.length, 0);
+      assert.ok(ssUntrusted.warnings.some((w) => w.includes("outside project root")));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

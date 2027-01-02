@@ -68,9 +68,9 @@
   ],
   "changes": {
     "fileCounts": {
-      "added": 17,
+      "added": 1,
       "assigned": 0,
-      "changed": 72,
+      "changed": 51,
       "moved": 0,
       "parts": 8,
       "removed": 0,
@@ -79,161 +79,46 @@
     "items": [
       {
         "kind": "door",
-        "sentence": "CI's pull request trigger no longer names `.github/workflows/**`, `apps/**`, `atlas/**`, `codecov.yml`, `package-lock.json`, `package.json`, `packages/**`, `site/**` and `tsconfig.base.json`.",
-        "subjects": [
-          ".github/workflows/ci.yml"
-        ]
-      },
-      {
-        "kind": "door",
-        "sentence": "CI's push trigger now also names `eslint.config.js`.",
-        "subjects": [
-          ".github/workflows/ci.yml"
-        ]
-      },
-      {
-        "kind": "door",
-        "sentence": "CI now also runs packages/cli/esbuild.config.mjs, packages/cli/src/tests/binary.test.ts, packages/cli/src/tests/fuzz.test.ts and 1 more.",
+        "sentence": "CI now also runs packages/cli/src/tests/ansi-words.test.ts, packages/kernel/site/astro.config.mjs, packages/kernel/site/src/ and 4 more.",
         "subjects": [
           ".github/workflows/ci.yml",
-          "packages/cli/esbuild.config.mjs",
-          "packages/cli/src/tests/binary.test.ts",
-          "packages/cli/src/tests/fuzz.test.ts",
-          "packages/cli/src/tests/sites-a11y.test.ts"
+          "packages/cli/src/tests/ansi-words.test.ts",
+          "packages/kernel/site/astro.config.mjs",
+          "packages/kernel/site/src/",
+          "packages/memories/site/astro.config.mjs",
+          "packages/memories/site/src/",
+          "packages/rules/site/astro.config.mjs",
+          "packages/rules/site/src/"
         ]
       },
       {
         "kind": "door",
-        "sentence": "And 5 more changes to doors.",
-        "subjects": []
-      },
-      {
-        "kind": "landing",
-        "sentence": ".github/dependabot.yml is now read by packages/cli/src/tests/sites-a11y.test.ts.",
+        "sentence": "Release now also runs packages/cli/src/tests/ansi-words.test.ts.",
         "subjects": [
-          ".github/dependabot.yml",
-          "packages/cli/src/tests/sites-a11y.test.ts"
+          ".github/workflows/release.yml",
+          "packages/cli/src/tests/ansi-words.test.ts"
         ]
-      },
-      {
-        "kind": "landing",
-        "sentence": ".github/workflows/ci.yml is now read by packages/cli/src/tests/sites-a11y.test.ts.",
-        "subjects": [
-          ".github/workflows/ci.yml",
-          "packages/cli/src/tests/sites-a11y.test.ts"
-        ]
-      },
-      {
-        "kind": "landing",
-        "sentence": "README.md is now also read by packages/cli/src/tests/binary.test.ts.",
-        "subjects": [
-          "README.md",
-          "packages/cli/src/tests/binary.test.ts"
-        ]
-      },
-      {
-        "kind": "landing",
-        "sentence": "And 19 more new writers and readers of places.",
-        "subjects": []
       },
       {
         "kind": "counts",
-        "sentence": "17 files added and 72 changed content, across 8 parts.",
+        "sentence": "1 file added and 51 changed content, across 8 parts.",
         "subjects": []
       }
     ],
     "since": {
-      "commit": "8e9a4c5fc6bd19f2aad34894f5318200f72eef16",
-      "generatedAt": "2026-12-05T18:41:56.359Z"
+      "commit": "18e6e42ea7e264be3e86a374eb6203db5bbc0281",
+      "generatedAt": "2026-12-29T22:05:48.020Z"
     },
     "unchanged": false
   },
-  "changesTogether": [
-    {
-      "a": "packages/cli/src/doctor.ts",
-      "b": "packages/cli/src/help.ts",
-      "either": 7,
-      "partLabels": [
-        "cli",
-        "cli"
-      ],
-      "parts": [
-        "cli",
-        "cli"
-      ],
-      "relation": "inside",
-      "shared": 6
-    },
-    {
-      "a": "packages/cli/src/cli.ts",
-      "b": "packages/cli/src/doctor.ts",
-      "either": 6,
-      "partLabels": [
-        "cli",
-        "cli"
-      ],
-      "parts": [
-        "cli",
-        "cli"
-      ],
-      "relation": "inside",
-      "shared": 5
-    },
-    {
-      "a": "packages/cli/src/pretool-rules.ts",
-      "b": "packages/cli/src/tests/pretool.test.ts",
-      "either": 9,
-      "partLabels": [
-        "cli",
-        "cli"
-      ],
-      "parts": [
-        "cli",
-        "cli"
-      ],
-      "relation": "inside",
-      "shared": 7
-    },
-    {
-      "a": "packages/cli/src/help.ts",
-      "b": "packages/cli/src/tests/doctor.test.ts",
-      "either": 8,
-      "partLabels": [
-        "cli",
-        "cli"
-      ],
-      "parts": [
-        "cli",
-        "cli"
-      ],
-      "relation": "inside",
-      "shared": 6
-    },
-    {
-      "a": "packages/cli/src/cli.ts",
-      "b": "packages/cli/src/help.ts",
-      "either": 7,
-      "partLabels": [
-        "cli",
-        "cli"
-      ],
-      "parts": [
-        "cli",
-        "cli"
-      ],
-      "relation": "inside",
-      "shared": 5
-    }
-  ],
+  "changesTogether": [],
   "changesTogetherNote": [
-    "4 files changed together with their own tests, as expected.",
-    "Confidence is low: fewer than 25 source files reach 10 revisions in the window.",
-    "Window: 180 days; a pair counts from 3 shared commits, since 0 source files reach 10 revisions; the floor rises to 10 when 25 do."
+    "Window: 180 days; a pair counts from 3 shared commits, since the window holds fewer than 30 qualifying commits."
   ],
-  "changesTogetherWithTests": 4,
-  "commit": "18e6e42ea7e264be3e86a374eb6203db5bbc0281",
-  "defaultBranch": "main",
-  "derived": "9 parts, mostly Markdown (237 files); code in TypeScript (104), CSS (8), JavaScript (8), Astro (4) and PowerShell (1). Work enters through 7 doors; the busiest is CI, which reaches 7 parts. It publishes @mcptoolshop/loadout-os to npm. It deploys a site to GitHub Pages. People run ai-loadout, claude-memories, claude-rules and loadout-os.",
+  "changesTogetherWithTests": 0,
+  "commit": "7442bb5c71e526dfb2a9ec6ffd91b7f1631775de",
+  "defaultBranch": "stitch/wave-z-loadout-os",
+  "derived": "9 parts, mostly Markdown (237 files); code in TypeScript (105), CSS (8), JavaScript (8), Astro (4) and PowerShell (1). Work enters through 7 doors; the busiest is CI, which reaches 7 parts. It publishes @mcptoolshop/loadout-os to npm. It deploys a site to GitHub Pages. People run ai-loadout, claude-memories, claude-rules and loadout-os.",
   "doors": [
     {
       "builds": [
@@ -249,9 +134,24 @@
         "packages/cli/"
       ],
       "checksCount": 4,
-      "checksMore": 32,
+      "checksMore": 33,
       "file": ".github/workflows/ci.yml",
       "held": [
+        {
+          "checks": [],
+          "checksMore": 0,
+          "lead": "on a pull request",
+          "runs": [
+            "packages/kernel/site/astro.config.mjs",
+            "packages/kernel/site/src/",
+            "packages/memories/site/astro.config.mjs",
+            "packages/memories/site/src/",
+            "packages/rules/site/astro.config.mjs",
+            "packages/rules/site/src/"
+          ],
+          "runsMore": 5,
+          "when": "on a pull request"
+        },
         {
           "checks": [],
           "checksMore": 0,
@@ -272,7 +172,7 @@
         {
           "boundary": "cli",
           "depth": 0,
-          "files": 32
+          "files": 33
         },
         {
           "boundary": "hook",
@@ -282,12 +182,12 @@
         {
           "boundary": "kernel",
           "depth": 0,
-          "files": 24
+          "files": 29
         },
         {
           "boundary": "memories",
           "depth": 0,
-          "files": 23
+          "files": 28
         },
         {
           "boundary": "root",
@@ -297,7 +197,7 @@
         {
           "boundary": "rules",
           "depth": 0,
-          "files": 18
+          "files": 23
         },
         {
           "boundary": "site",
@@ -308,6 +208,7 @@
       "runs": [
         "apps/hook/esbuild.config.mjs",
         "packages/cli/esbuild.config.mjs",
+        "packages/cli/src/tests/ansi-words.test.ts",
         "packages/cli/src/tests/binary.test.ts",
         "packages/cli/src/tests/console.test.ts",
         "packages/cli/src/tests/dispatch.test.ts",
@@ -326,8 +227,8 @@
         "packages/memories/src/tests/",
         "packages/rules/src/tests/"
       ],
-      "runsCount": 19,
-      "runsMore": 44,
+      "runsCount": 20,
+      "runsMore": 45,
       "sends": [
         "uploads coverage to Codecov",
         "deploys the site on a push to main"
@@ -354,7 +255,7 @@
         "packages/cli/"
       ],
       "checksCount": 4,
-      "checksMore": 32,
+      "checksMore": 33,
       "file": ".github/workflows/release.yml",
       "id": ".github/workflows/release.yml",
       "landings": [],
@@ -364,7 +265,7 @@
         {
           "boundary": "cli",
           "depth": 0,
-          "files": 32
+          "files": 33
         },
         {
           "boundary": "hook",
@@ -395,6 +296,7 @@
       "runs": [
         "apps/hook/esbuild.config.mjs",
         "packages/cli/esbuild.config.mjs",
+        "packages/cli/src/tests/ansi-words.test.ts",
         "packages/cli/src/tests/binary.test.ts",
         "packages/cli/src/tests/console.test.ts",
         "packages/cli/src/tests/dispatch.test.ts",
@@ -413,8 +315,8 @@
         "packages/memories/src/tests/",
         "packages/rules/src/tests/"
       ],
-      "runsCount": 19,
-      "runsMore": 44,
+      "runsCount": 20,
+      "runsMore": 45,
       "sends": [
         "uploads dist-tarballs/* and files named at run time to the release",
         "publishes @mcptoolshop/loadout-os to npm and creates a GitHub release (on a run by hand, only with dry_run false)"
@@ -672,22 +574,20 @@
   ],
   "engine": "1.28.0",
   "generated": [],
-  "generatedAt": "2026-12-29T22:05:48.020Z",
+  "generatedAt": "2027-01-02T09:01:47.380Z",
   "limits": [
-    "6 writes and 36 reads use paths built at run time and are not named here.",
+    "7 writes and 33 reads use paths built at run time and are not named here.",
     "1 write goes to places this repository does not track, so it is not listed as generated.",
-    "7 writes and 79 reads go to a path their caller passes, not to this repository.",
-    "3 writes and 34 reads go to the directory the command is run in, not to this repository.",
+    "6 writes and 78 reads go to a path their caller passes, not to this repository.",
+    "3 writes and 30 reads go to the directory the command is run in, not to this repository.",
     "8 writes and 13 reads go to the home directory (.ai-loadout/) or a path their caller passes, not to this repository.",
-    "8 writes and 1 read go to a temporary directory, not to this repository.",
-    "7 reads go to the directory the command is run in (.claude/ and MEMORY.md/), the home directory (.claude/) or a temporary directory, not to this repository.",
-    "1 write and 5 reads go to the directory the command is run in (.claude/, MEMORY.md/ and memory/) or the home directory (.claude/), not to this repository.",
-    "2 writes and 4 reads go to the home directory (.ai-loadout/), not to this repository.",
-    "5 reads go to the directory the command is run in (.claude/) or a path their caller passes, not to this repository.",
-    "2 reads go to the directory the command is run in (.claude/ and MEMORY.md/), the home directory (.claude/), a temporary directory or a path their caller passes, not to this repository.",
-    "1 read goes to the directory the command is run in (.claude/ and MEMORY.md/), the home directory (.claude/) or a path its caller passes, not to this repository.",
-    "14 commands are built at run time and not followed, 13 of them in tests.",
-    "Statistics confidence is low: fewer than 25 source files reach 10 revisions in the window."
+    "1 write and 12 reads go to the directory the command is run in (.claude/, MEMORY.md/ and memory/) or the home directory (.claude/), not to this repository.",
+    "2 writes and 8 reads go to the home directory (.ai-loadout/), not to this repository.",
+    "7 reads go to the directory the command is run in or a path their caller passes, not to this repository.",
+    "6 writes and 1 read go to a temporary directory, not to this repository.",
+    "3 reads go to the directory the command is run in (.claude/ and MEMORY.md/), the home directory (.claude/) or a path their caller passes, not to this repository.",
+    "23 commands are built at run time and not followed, 22 of them in tests.",
+    "Statistics confidence is low: fewer than 30 qualifying commits in the window, and fewer than 25 source files reach 10 revisions."
   ],
   "mainDoor": ".github/workflows/ci.yml",
   "partLabels": {
@@ -714,9 +614,9 @@
   ],
   "summary": null,
   "summaryFrom": null,
-  "testFiles": 56,
+  "testFiles": 57,
   "testedBy": {
-    "cli": 15,
+    "cli": 16,
     "hook": 1,
     "site": 0
   },
@@ -724,7 +624,7 @@
     "hook"
   ],
   "testedCodeParts": 3,
-  "unnamedWrites": 6,
+  "unnamedWrites": 7,
   "unread": [],
   "unreadFiles": 0,
   "unreadNote": [],

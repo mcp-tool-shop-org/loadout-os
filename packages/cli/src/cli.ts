@@ -191,6 +191,7 @@ export function dispatch(args: string[]): void | Promise<void> {
       const res = runSessionStart({
         project: action.project,
         store: action.store,
+        profilesPath: action.profilesPath,
         cwd: payloadCwd,
         userPromptSubmit: action.userPromptSubmitFlag || isPromptSubmitPayload,
         preCompact: action.preCompact,
@@ -211,6 +212,7 @@ export function dispatch(args: string[]): void | Promise<void> {
       const res = runPostWrite({
         project: action.project,
         store: action.store,
+        profilesPath: action.profilesPath,
         filePath: action.filePath,
         stdinJson: stdinRaw,
         fixSummaries: action.fixSummaries,

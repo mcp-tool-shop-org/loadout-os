@@ -88,6 +88,7 @@ The stable output shape agents integrate against:
 | `budget` | `Budget` | Stable | Token budget from resolved index |
 | `conflicts` | `MergeConflict[]` | Stable | Entries defined in multiple layers |
 | `layerNames` | `string[]` | Stable | Contributing layer names in order |
+| `searched` | `SearchedLayer[]` | Stable | Every searched layer location, including `malformed` parse errors |
 | `preloadTokens` | `number` | Stable | Sum of preload entry tokens |
 | `onDemandTokens` | `number` | Stable | Sum of on-demand entry tokens |
 
@@ -113,7 +114,7 @@ The resolver checks fixed locations in a fixed order:
 | 3 | `project` | `<cwd>/.claude/loadout/index.json` |
 | 4 (highest) | `session` | `$AI_LOADOUT_SESSION` or explicit path |
 
-Later layers override earlier ones for the same entry ID. Missing layers are normal.
+Later layers override earlier ones for the same entry ID, except `global`-layer IDs are protected from `project`-layer overrides by default unless `allowProjectOverrideGlobal: true` is explicitly enabled. Missing layers are normal.
 
 ## Integration Patterns
 
