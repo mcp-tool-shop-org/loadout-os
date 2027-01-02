@@ -34,7 +34,7 @@
     "@mcptoolshop/claude-memories": "^1.0.3",
     "@mcptoolshop/claude-rules": "^1.2.2",
     "esbuild": "^0.28.1",
-    "c8": "^11"
+    "c8": "^12"
   },
   "engines": {
     "node": ">=20"
