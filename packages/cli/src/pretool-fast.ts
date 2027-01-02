@@ -198,11 +198,19 @@ function unquoteToken(raw: string): string {
       }
       continue;
     }
-    if (ch === "$" && raw[i + 1] === "'") {
+    if (ch === "$" && raw[i + 1] === "$") {
+      // Paired `$$` is the PID special parameter, never `$` + ANSI-C `$'...'` or `$"..."`.
+      out += "$$";
+      i++;
+    } else if (ch === "$" && raw[i + 1] === "'") {
       const end = ansiEnd(raw, i + 2);
       out += decodeAnsiWord(raw.slice(i + 2, end < 0 ? raw.length : end));
       if (end < 0) break;
       i = end;
+    } else if (ch === "$" && raw[i + 1] === '"') {
+      // Locale-quoted string `$"..."` drops its leading `$` and parses like `"..."`.
+      inDouble = true;
+      i++;
     } else if (ch === "'") {
       inSingle = true;
     } else if (ch === '"') {
@@ -246,6 +254,10 @@ function extractHeredocs(raw: string): {
     const doubleQuoteStack: boolean[] = [];
     for (let c = 0; c < line.length; c++) {
       const ch = line[c];
+      if (!continuingAnsi && !inSingle && !inDouble && ch === "$" && line[c + 1] === "$") {
+        c++;
+        continue;
+      }
       if (continuingAnsi || (!inSingle && !inDouble && ch === "$" && line[c + 1] === "'")) {
         const end = ansiEnd(line, continuingAnsi ? c : c + 2);
         continuingAnsi = end < 0;
@@ -320,31 +332,62 @@ function findMatchingParen(src: string, startAfterOpen: number): number {
   let depth = 1;
   let inSingle = false;
   let inDouble = false;
+  let atWordStart = true;
   for (let i = startAfterOpen; i < src.length; i++) {
     const ch = src[i];
+    if (!inSingle && !inDouble && ch === "$" && src[i + 1] === "$") {
+      // Paired `$$` is the PID parameter; consume both `$` so `$$'...'` cannot desync as ANSI-C.
+      atWordStart = false;
+      i++;
+      continue;
+    }
     if (!inSingle && !inDouble && ch === "$" && src[i + 1] === "'") {
       const end = ansiEnd(src, i + 2);
       if (end < 0) return -1;
+      atWordStart = false;
       i = end;
       continue;
     }
+    if (!inSingle && !inDouble && ch === "#" && atWordStart) {
+      // Skip Bash comments inside `$(...)` up to the newline so `# )` cannot close the substitution.
+      const nlIdx = src.indexOf("\n", i);
+      if (nlIdx === -1) return -1;
+      i = nlIdx;
+      atWordStart = true;
+      continue;
+    }
     if (ch === "\\" && !inSingle && i + 1 < src.length) {
+      atWordStart = false;
       i++;
       continue;
     }
     if (ch === "'" && !inDouble) {
       inSingle = !inSingle;
+      atWordStart = false;
       continue;
     }
     if (ch === '"' && !inSingle) {
       inDouble = !inDouble;
+      atWordStart = false;
       continue;
     }
     if (!inSingle && !inDouble) {
-      if (ch === "(") depth++;
-      else if (ch === ")") {
+      if (ch === "(") {
+        depth++;
+        atWordStart = true;
+      } else if (ch === ")") {
         depth--;
         if (depth === 0) return i;
+        atWordStart = false;
+      } else {
+        atWordStart =
+          ch === " " ||
+          ch === "\t" ||
+          ch === "\n" ||
+          ch === "\r" ||
+          ch === ";" ||
+          ch === "&" ||
+          ch === "|";
       }
     }
   }
@@ -530,6 +573,13 @@ export function parseBashCommand(
       }
       currentToken += ch;
       i++;
+      continue;
+    }
+
+    if (ch === "$" && s[i + 1] === "$") {
+      // Paired `$$` is the PID parameter; consume atomically so `$$'...'` stays plain single-quoted.
+      currentToken += "$$";
+      i += 2;
       continue;
     }
 

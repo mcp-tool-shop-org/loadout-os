@@ -232,6 +232,9 @@ interface DiscoveredBoard {
   staleAfterMin?: number;
   maxLines?: number;
   maxBytes?: number;
+  preReadContent?: string;
+  preReadMtimeMs?: number;
+  preReadFrontmatter?: ReturnType<typeof parseFrontmatter>["frontmatter"];
 }
 
 /**
@@ -403,8 +406,9 @@ export function runSessionStart(opts: SessionStartOptions = {}): SessionStartRes
     });
   }
 
-  // Fallback: if index was missing/corrupt or had no entries, scan storeDir for session-start files
-  if (boards.length === 0 && storeDir && existsSync(storeDir)) {
+  // Fallback: only scan storeDir when no valid project index was loaded (2c9d7087).
+  // A valid index with zero session-start boards must not trigger a full store walk.
+  if (loadedIndex === null && boards.length === 0 && storeDir && existsSync(storeDir)) {
     try {
       const files = readdirSync(storeDir, { withFileTypes: true });
       for (const f of files) {
@@ -420,9 +424,11 @@ export function runSessionStart(opts: SessionStartOptions = {}): SessionStartRes
           );
           continue;
         }
+        let fileMtimeMs: number;
         try {
           const st = statSync(fullPath);
           if (!st.isFile()) continue;
+          fileMtimeMs = st.mtimeMs;
         } catch {
           continue;
         }
@@ -452,6 +458,9 @@ export function runSessionStart(opts: SessionStartOptions = {}): SessionStartRes
                 typeof frontmatter.metadata?.max_bytes === "number"
                   ? frontmatter.metadata.max_bytes
                   : undefined,
+              preReadContent: raw,
+              preReadMtimeMs: fileMtimeMs,
+              preReadFrontmatter: frontmatter,
             });
           }
         } catch {
@@ -474,36 +483,45 @@ export function runSessionStart(opts: SessionStartOptions = {}): SessionStartRes
   for (const board of boards) {
     const safeBoardPath = sanitizeWarningField(board.filePath);
     const safeBoardId = sanitizeWarningField(board.id) || "(unnamed)";
-    if (!existsSync(board.filePath)) {
-      warnings.push(
-        `[loadout-os] WARNING: session-start file missing on disk: ${safeBoardPath} (entry '${safeBoardId}').`,
-      );
-      continue;
-    }
-
     let rawContent: string;
     let mtimeMs: number;
-    try {
-      // Defense-in-depth: re-check canonical realpathSync immediately prior to reading
-      const realTarget = normalizeHookPath(realpathSync(board.filePath));
-      if (!allowedRoots.some((root) => isPathInsideDir(realTarget, root))) {
+    let frontmatter: ReturnType<typeof parseFrontmatter>["frontmatter"];
+
+    if (board.preReadContent !== undefined && board.preReadMtimeMs !== undefined) {
+      // Reuse content/mtime/frontmatter already validated & read during fallback scan (2c9d7087).
+      rawContent = board.preReadContent;
+      mtimeMs = board.preReadMtimeMs;
+      frontmatter = board.preReadFrontmatter ?? null;
+    } else {
+      if (!existsSync(board.filePath)) {
         warnings.push(
-          `[loadout-os] WARNING: rejected session-start symlink '${safeBoardId}' escaping project root: ${safeBoardPath}`,
+          `[loadout-os] WARNING: session-start file missing on disk: ${safeBoardPath} (entry '${safeBoardId}').`,
         );
         continue;
       }
-      rawContent = fs.readFileSync(board.filePath, "utf-8");
-      mtimeMs = statSync(board.filePath).mtimeMs;
-    } catch (err) {
-      const msg = sanitizeWarningField(err instanceof Error ? err.message : String(err));
-      warnings.push(
-        `[loadout-os] WARNING: session-start file unreadable: ${safeBoardPath} (${msg}).`,
-      );
-      continue;
-    }
 
-    // Parse frontmatter in the file itself in case stale_after_min was updated directly
-    const { frontmatter } = parseFrontmatter(rawContent);
+      try {
+        // Defense-in-depth: re-check canonical realpathSync immediately prior to reading
+        const realTarget = normalizeHookPath(realpathSync(board.filePath));
+        if (!allowedRoots.some((root) => isPathInsideDir(realTarget, root))) {
+          warnings.push(
+            `[loadout-os] WARNING: rejected session-start symlink '${safeBoardId}' escaping project root: ${safeBoardPath}`,
+          );
+          continue;
+        }
+        rawContent = fs.readFileSync(board.filePath, "utf-8");
+        mtimeMs = statSync(board.filePath).mtimeMs;
+      } catch (err) {
+        const msg = sanitizeWarningField(err instanceof Error ? err.message : String(err));
+        warnings.push(
+          `[loadout-os] WARNING: session-start file unreadable: ${safeBoardPath} (${msg}).`,
+        );
+        continue;
+      }
+
+      // Parse frontmatter in the file itself in case stale_after_min was updated directly
+      ({ frontmatter } = parseFrontmatter(rawContent));
+    }
     const fmStale =
       typeof frontmatter?.metadata?.stale_after_min === "number"
         ? frontmatter.metadata.stale_after_min

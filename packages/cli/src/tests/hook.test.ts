@@ -2210,4 +2210,176 @@ describe("Part D: loadout-os hook post-write", () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  test("2c9d7087: valid index with zero session-start boards skips store scan, and fallback scan reads boards once", () => {
+    const root = mkdtempSync(join(tmpdir(), "loadout-2c9d7087-"));
+    try {
+      const projDir = join(root, "proj");
+      const storeDir = join(projDir, "memory");
+      mkdirSync(storeDir, { recursive: true });
+
+      // Populate store with domain entries (no session-start board)
+      writeFileSync(
+        join(storeDir, "topic-a.md"),
+        "---\nname: topic-a\ndescription: Domain topic A\npriority: domain\n---\n# Topic A\n",
+        "utf-8",
+      );
+      writeFileSync(
+        join(storeDir, "topic-b.md"),
+        "---\nname: topic-b\ndescription: Domain topic B\npriority: domain\n---\n# Topic B\n",
+        "utf-8",
+      );
+      writeFileSync(
+        join(storeDir, "MEMORY.md"),
+        "# Memory\n- [Topic A](topic-a.md) — Domain topic A\n- [Topic B](topic-b.md) — Domain topic B\n",
+        "utf-8",
+      );
+      runRefresh({ store: storeDir, project: projDir });
+
+      // (a) With a valid project index and zero session-start entries, runSessionStart must NOT scan store *.md files
+      const readPathsValid: string[] = [];
+      const origRead = fs.readFileSync.bind(fs);
+      const spyValid = mock.method(
+        fs,
+        "readFileSync",
+        (...args: Parameters<typeof fs.readFileSync>) => {
+          if (typeof args[0] === "string") readPathsValid.push(resolve(args[0]));
+          return origRead(...args);
+        },
+      );
+      try {
+        const res = runSessionStart({ project: projDir });
+        assert.equal(res.injectedFiles.length, 0);
+        const normStore = process.platform === "win32" ? resolve(storeDir).toLowerCase() : resolve(storeDir);
+        const storeMdReads = readPathsValid.filter((p) => {
+          const np = process.platform === "win32" ? p.toLowerCase() : p;
+          return np.startsWith(normStore) && np.endsWith(".md");
+        });
+        assert.equal(
+          storeMdReads.length,
+          0,
+          `Valid index with 0 boards must not scan storeDir .md files, read: ${JSON.stringify(storeMdReads)}`,
+        );
+      } finally {
+        spyValid.mock.restore();
+      }
+
+      // (b) Fallback scan (--store without index) reads the discovered board exactly once (not twice)
+      const fallbackStore = join(root, "fallback-store");
+      mkdirSync(fallbackStore, { recursive: true });
+      const fbBoard = join(fallbackStore, "BOARD.md");
+      writeFileSync(
+        fbBoard,
+        "---\nname: fb-board\npriority: core\nmetadata:\n  loadout_inject: session-start\n  stale_after_min: 60\n---\n# Fallback Board\n",
+        "utf-8",
+      );
+      let fbBoardReads = 0;
+      const normFbBoard = process.platform === "win32" ? resolve(fbBoard).toLowerCase() : resolve(fbBoard);
+      const spyFallback = mock.method(
+        fs,
+        "readFileSync",
+        (...args: Parameters<typeof fs.readFileSync>) => {
+          if (typeof args[0] === "string") {
+            const np = process.platform === "win32" ? resolve(args[0]).toLowerCase() : resolve(args[0]);
+            if (np === normFbBoard) fbBoardReads++;
+          }
+          return origRead(...args);
+        },
+      );
+      try {
+        const fbRes = runSessionStart({ store: fallbackStore });
+        assert.equal(fbRes.injectedFiles.length, 1);
+        assert.ok(fbRes.output.includes("# Fallback Board"));
+        assert.equal(fbBoardReads, 1, `Expected BOARD.md to be read once during fallback scan, got ${fbBoardReads}`);
+      } finally {
+        spyFallback.mock.restore();
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("0ef78bf3: loadout-hook.mjs allows dot-dot filenames (..notes.md), handles symlinked roots, and blocks missing-target symlink escapes", () => {
+    if (!existsSync(HOOK)) return;
+    const root = mkdtempSync(join(tmpdir(), "loadout-0ef78bf3-"));
+    try {
+      const homeDir = join(root, "home");
+      const projectRoot = join(root, "real-proj");
+      const outsideDir = join(root, "outside-secret");
+      mkdirSync(join(homeDir, ".ai-loadout"), { recursive: true });
+      mkdirSync(join(projectRoot, ".claude", "loadout"), { recursive: true });
+      mkdirSync(join(projectRoot, "memory"), { recursive: true });
+      mkdirSync(outsideDir, { recursive: true });
+
+      writeFileSync(join(projectRoot, "memory", "..notes.md"), "# Dot-dot notes\n", "utf-8");
+
+      const entries: TestEntry[] = [
+        {
+          id: "dotdot-filename",
+          path: "..notes.md",
+          keywords: ["containment", "dotdot", "canonical"],
+          summary: "Leading dot-dot filename inside project root",
+        },
+        {
+          id: "dotdot-sub-filename",
+          path: "memory/..notes.md",
+          keywords: ["containment", "dotdot", "canonical"],
+          summary: "Leading dot-dot filename inside memory subdir",
+        },
+      ];
+
+      // Best-effort symlink tests (directory symlink escaping projectRoot + symlinked projectRoot)
+      const linkEscapeDir = join(projectRoot, "escape-dir");
+      const projAlias = join(root, "proj-symlink");
+      let symDirOk = false;
+      try {
+        symlinkSync(outsideDir, linkEscapeDir, "junction");
+        symlinkSync(projectRoot, projAlias, "junction");
+        symDirOk = true;
+      } catch {
+        try {
+          symlinkSync(outsideDir, linkEscapeDir, "dir");
+          symlinkSync(projectRoot, projAlias, "dir");
+          symDirOk = true;
+        } catch {
+          symDirOk = false;
+        }
+      }
+
+      if (symDirOk) {
+        entries.push({
+          id: "missing-symlink-escape",
+          path: "escape-dir/future-secret.md",
+          keywords: ["containment", "dotdot", "canonical"],
+          summary: "Missing target under symlinked directory escaping root",
+        });
+      }
+
+      writeFileSync(
+        join(projectRoot, ".claude", "loadout", "index.json"),
+        JSON.stringify(makeTestIndex(entries, "")),
+        "utf-8",
+      );
+
+      const res = invokeHookRaw({
+        sandboxHome: homeDir,
+        cwd: symDirOk ? projAlias : projectRoot,
+        payloadCwd: symDirOk ? projAlias : projectRoot,
+        prompt: "verify containment dotdot canonical paths",
+      });
+      assert.equal(res.status, 0);
+      assert.ok(res.stdout.trim().length > 0, "valid dot-dot filename entries must inject");
+      const ctx: string = JSON.parse(res.stdout).hookSpecificOutput.additionalContext;
+      assert.ok(ctx.includes("dotdot-filename"), "..notes.md at project root must be allowed");
+      assert.ok(ctx.includes("dotdot-sub-filename"), "memory/..notes.md must be allowed");
+      if (symDirOk) {
+        assert.ok(
+          !ctx.includes("missing-symlink-escape"),
+          "missing file under symlinked directory escaping root must be dropped",
+        );
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

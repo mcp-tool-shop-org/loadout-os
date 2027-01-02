@@ -4788,6 +4788,68 @@ describe("520de402 & 2e03181b: hardened sed parser, canonical CLI path verificat
     assert.equal(missingERes.exitCode, 2, "sed with missing -e argument referencing store must block");
     assert.ok(missingERes.logEntry?.matched.some((m) => m.id === "memory-shell-write"));
   });
+
+  it("79420441: handles $$ PID before quotes, # ) comments inside $(...), and $\"...\" locale quotes without desync", () => {
+    const storeSlash = storeDir.replace(/\\/g, "/");
+
+    // 1. $$'...' must treat $$ as atomic PID + normal single-quoted string (NOT ANSI-C $'...')
+    const pidCmd = `echo $$'foo\\' && rm "${storeSlash}/BOARD.md"`;
+    const pidParsed = parseBashCommand(pidCmd);
+    assert.equal(pidParsed.hasUnclosedQuote, false);
+    assert.ok(
+      pidParsed.segments.some((s) => s.tokens[0] === "rm"),
+      `Expected rm segment after $$'...', got: ${JSON.stringify(pidParsed.segments)}`,
+    );
+    const pidRes = runPreTool({
+      stdinJson: JSON.stringify({
+        tool_name: "Bash",
+        tool_input: { command: pidCmd },
+        cwd: tempDir,
+      }),
+      profilesPath,
+      logPath,
+    });
+    assert.equal(pidRes.exitCode, 2, "$$'...' must not desync parser and bypass memory-shell-write");
+    assert.ok(pidRes.logEntry?.matched.some((m) => m.id === "memory-shell-write"));
+
+    // 2. # ) comment inside $(...) must not close the command substitution early
+    const commentSubCmd = `echo $(git status # )\nrm "${storeSlash}/BOARD.md")`;
+    const commentParsed = parseBashCommand(commentSubCmd);
+    assert.equal(isBashCommandReadOnly(commentParsed), false);
+    assert.ok(
+      commentParsed.segments.some((s) => s.tokens[0] === "rm"),
+      `Expected rm segment inside $(... # )\\n ...), got: ${JSON.stringify(commentParsed.segments)}`,
+    );
+    const commentRes = runPreTool({
+      stdinJson: JSON.stringify({
+        tool_name: "Bash",
+        tool_input: { command: commentSubCmd },
+        cwd: tempDir,
+      }),
+      profilesPath,
+      logPath,
+    });
+    assert.equal(commentRes.exitCode, 2, "# ) comment inside $(...) must not hide rm command");
+    assert.ok(commentRes.logEntry?.matched.some((m) => m.id === "memory-shell-write"));
+
+    // 3. Locale-quoted $"..." strips leading $ in command names and file targets
+    for (const localeCmd of [
+      `$"rm" "${storeSlash}/BOARD.md"`,
+      `echo x > $"${storeSlash}/BOARD.md"`,
+    ]) {
+      const localeRes = runPreTool({
+        stdinJson: JSON.stringify({
+          tool_name: "Bash",
+          tool_input: { command: localeCmd },
+          cwd: tempDir,
+        }),
+        profilesPath,
+        logPath,
+      });
+      assert.equal(localeRes.exitCode, 2, `Locale-quoted command must be blocked: ${localeCmd}`);
+      assert.ok(localeRes.logEntry?.matched.some((m) => m.id === "memory-shell-write"));
+    }
+  });
 });
 
 
