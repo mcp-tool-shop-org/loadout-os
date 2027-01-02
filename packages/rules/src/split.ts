@@ -11,7 +11,7 @@
  */
 
 import { writeFileSync, mkdirSync, existsSync, copyFileSync, rmSync, mkdtempSync } from "node:fs";
-import { resolve, dirname, relative, join } from "node:path";
+import { resolve, dirname, basename, relative, join } from "node:path";
 import { createInterface } from "node:readline";
 import { tmpdir } from "node:os";
 import { analyzeFile, resolveClaudeMd, resolveMemoryMd } from "./analyze.js";
@@ -29,18 +29,77 @@ import type {
 } from "./types.js";
 import { DEFAULT_TRIGGERS } from "./types.js";
 
-// ── Interactive prompt ─────────────────────────────────────────
-async function prompt(question: string): Promise<string> {
+// ── Pure path + section-retention helpers (8fae5eeb) ───────────
+/**
+ * Resolve the repository root for a `CLAUDE.md` path.
+ *
+ * - `<repo>/.claude/CLAUDE.md` → `<repo>`
+ * - `<repo>/CLAUDE.md`         → `<repo>` (never climbs outside the repo)
+ */
+export function resolveSplitProjectRoot(filePath: string): string {
+  const absFile = resolve(filePath);
+  const parentDir = dirname(absFile);
+  return basename(parentDir) === ".claude" ? dirname(parentDir) : parentDir;
+}
+
+/**
+ * Re-insert interactively declined `CLAUDE.md` proposals back into the
+ * retained core section list in original document order (`startLine`), so
+ * skipping a proposal keeps that section in `CLAUDE.md` instead of dropping it.
+ */
+export function mergeRetainedCoreSections(
+  coreCandidate: Section[],
+  declined: SplitProposal[],
+): Section[] {
+  if (declined.length === 0) return coreCandidate;
+  return [...coreCandidate, ...declined.map((p) => p.section)].sort(
+    (a, b) => a.startLine - b.startLine,
+  );
+}
+
+// ── Interactive prompt (single shared readline interface so piped stdin never drops lines) ──
+function createPrompter(): { ask: (question: string) => Promise<string>; close: () => void } {
   const rl = createInterface({
     input: process.stdin,
     output: process.stdout,
   });
-  return new Promise((resolve) => {
-    rl.question(question, (answer) => {
-      rl.close();
-      resolve(answer.trim());
-    });
+  const pendingLines: string[] = [];
+  const waiters: Array<(line: string) => void> = [];
+  let closed = false;
+
+  rl.on("line", (line) => {
+    const waiter = waiters.shift();
+    if (waiter) {
+      waiter(line.trim());
+    } else {
+      pendingLines.push(line.trim());
+    }
   });
+  rl.on("close", () => {
+    closed = true;
+    while (waiters.length > 0) {
+      const waiter = waiters.shift()!;
+      waiter("");
+    }
+  });
+
+  return {
+    ask(question: string): Promise<string> {
+      process.stdout.write(question);
+      if (pendingLines.length > 0) {
+        return Promise.resolve(pendingLines.shift()!);
+      }
+      if (closed) {
+        return Promise.resolve("");
+      }
+      return new Promise((res) => {
+        waiters.push(res);
+      });
+    },
+    close() {
+      rl.close();
+    },
+  };
 }
 
 // ── Generate a rule file with frontmatter ──────────────────────
@@ -183,6 +242,7 @@ export async function cmdSplit(args: string[]): Promise<void> {
 
   info(`Analyzing ${CYAN}${filePath}${RESET}`);
   const report = analyzeFile(filePath, rulesDir, signals);
+  const claudeProposals = new Set(report.proposals);
 
   // Also include MEMORY.md proposals when --memory is set
   if (hasFlag(args, "--memory")) {
@@ -209,59 +269,66 @@ export async function cmdSplit(args: string[]): Promise<void> {
 
   // Interactive approval
   const accepted: SplitProposal[] = [];
+  const declined: SplitProposal[] = [];
+  const prompter = !dryRun && !yesMode ? createPrompter() : null;
 
-  for (let i = 0; i < report.proposals.length; i++) {
-    const p = report.proposals[i];
-    log(`${BOLD}${i + 1}/${report.proposals.length}. "${p.section.heading}"${RESET}`);
-    log(`  ${DIM}Lines ${p.section.startLine + 1}-${p.section.endLine} (${p.section.lines} lines, ~${p.section.tokens_est} tokens)${RESET}`);
-    log(`  → ${CYAN}${p.suggestedPath}${RESET}`);
-    log(`  keywords: [${p.suggestedKeywords.join(", ")}]`);
-    if (p.suggestedPatterns.length > 0) {
-      log(`  patterns: [${p.suggestedPatterns.join(", ")}]`);
-    }
-    log(`  priority: ${p.suggestedPriority}`);
-    log(`  summary: ${p.suggestedSummary}`);
-    log("");
-
-    // Preview: first and last 3 lines of content
-    const contentLines = p.section.content.split("\n");
-    if (contentLines.length <= 8) {
-      for (const line of contentLines) {
-        log(`  ${DIM}${line}${RESET}`);
+  try {
+    for (let i = 0; i < report.proposals.length; i++) {
+      const p = report.proposals[i];
+      log(`${BOLD}${i + 1}/${report.proposals.length}. "${p.section.heading}"${RESET}`);
+      log(`  ${DIM}Lines ${p.section.startLine + 1}-${p.section.endLine} (${p.section.lines} lines, ~${p.section.tokens_est} tokens)${RESET}`);
+      log(`  → ${CYAN}${p.suggestedPath}${RESET}`);
+      log(`  keywords: [${p.suggestedKeywords.join(", ")}]`);
+      if (p.suggestedPatterns.length > 0) {
+        log(`  patterns: [${p.suggestedPatterns.join(", ")}]`);
       }
-    } else {
-      for (const line of contentLines.slice(0, 3)) {
-        log(`  ${DIM}${line}${RESET}`);
-      }
-      log(`  ${DIM}  ... (${contentLines.length - 6} more lines) ...${RESET}`);
-      for (const line of contentLines.slice(-3)) {
-        log(`  ${DIM}${line}${RESET}`);
-      }
-    }
-    log("");
-
-    if (dryRun) {
-      info("(dry run — would extract)");
-      accepted.push(p);
+      log(`  priority: ${p.suggestedPriority}`);
+      log(`  summary: ${p.suggestedSummary}`);
       log("");
-      continue;
-    }
 
-    if (yesMode) {
-      accepted.push(p);
-      ok(`Accepted "${p.section.heading}"`);
+      // Preview: first and last 3 lines of content
+      const contentLines = p.section.content.split("\n");
+      if (contentLines.length <= 8) {
+        for (const line of contentLines) {
+          log(`  ${DIM}${line}${RESET}`);
+        }
+      } else {
+        for (const line of contentLines.slice(0, 3)) {
+          log(`  ${DIM}${line}${RESET}`);
+        }
+        log(`  ${DIM}  ... (${contentLines.length - 6} more lines) ...${RESET}`);
+        for (const line of contentLines.slice(-3)) {
+          log(`  ${DIM}${line}${RESET}`);
+        }
+      }
       log("");
-      continue;
-    }
 
-    const answer = await prompt(`  Extract? [${GREEN}Y${RESET}/n/skip] `);
-    if (answer.toLowerCase() === "n" || answer.toLowerCase() === "skip") {
-      warn(`Skipped "${p.section.heading}"`);
-    } else {
-      accepted.push(p);
-      ok(`Accepted "${p.section.heading}"`);
+      if (dryRun) {
+        info("(dry run — would extract)");
+        accepted.push(p);
+        log("");
+        continue;
+      }
+
+      if (yesMode) {
+        accepted.push(p);
+        ok(`Accepted "${p.section.heading}"`);
+        log("");
+        continue;
+      }
+
+      const answer = await prompter!.ask(`  Extract? [${GREEN}Y${RESET}/n/skip] `);
+      if (answer.toLowerCase() === "n" || answer.toLowerCase() === "skip") {
+        if (claudeProposals.has(p)) declined.push(p);
+        warn(`Skipped "${p.section.heading}"`);
+      } else {
+        accepted.push(p);
+        ok(`Accepted "${p.section.heading}"`);
+      }
+      log("");
     }
-    log("");
+  } finally {
+    prompter?.close();
   }
 
   if (accepted.length === 0) {
@@ -269,8 +336,11 @@ export async function cmdSplit(args: string[]): Promise<void> {
     return;
   }
 
+  // Retain declined CLAUDE.md sections inline alongside core sections
+  const retainedCore = mergeRetainedCoreSections(report.coreCandidate, declined);
+
   // Calculate core tokens
-  const coreTokens = report.coreCandidate.reduce(
+  const coreTokens = retainedCore.reduce(
     (sum, s) => sum + s.tokens_est,
     0,
   );
@@ -280,7 +350,7 @@ export async function cmdSplit(args: string[]): Promise<void> {
 
   // Generate lean CLAUDE.md
   const newClaudeMd = generateClaudeMd(
-    report.coreCandidate,
+    retainedCore,
     accepted,
     index,
     rulesDir,
@@ -306,7 +376,8 @@ export async function cmdSplit(args: string[]): Promise<void> {
   }
 
   // ── Atomic write phase ──────────────────────────────────────
-  const absRulesDir = resolve(dirname(filePath), "..", rulesDir);
+  const projectRoot = resolveSplitProjectRoot(filePath);
+  const absRulesDir = resolve(projectRoot, rulesDir);
 
   interface FileWrite {
     dest: string;
@@ -317,7 +388,7 @@ export async function cmdSplit(args: string[]): Promise<void> {
 
   // Collect all file writes
   for (const p of accepted) {
-    const absPath = resolve(dirname(filePath), "..", p.suggestedPath);
+    const absPath = resolve(projectRoot, p.suggestedPath);
     writes.push({ dest: absPath, content: generateRuleFile(p) });
   }
 

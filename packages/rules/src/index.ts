@@ -48,7 +48,13 @@ export {
 } from "./analyze.js";
 
 // ── Split file generators ──────────────────────────────────────
-export { generateRuleFile, generateIndex, generateClaudeMd } from "./split.js";
+export {
+  generateRuleFile,
+  generateIndex,
+  generateClaudeMd,
+  resolveSplitProjectRoot,
+  mergeRetainedCoreSections,
+} from "./split.js";
 
 // ── Validator ──────────────────────────────────────────────────
 export { validateRules } from "./validate.js";
