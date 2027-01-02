@@ -196,4 +196,16 @@ describe("mergeIndexes", () => {
     assert.equal(result.version, "1.0.0");
     assert.ok(result.generated);
   });
+
+  it("skips null and non-object elements in entries[] without throwing TypeError (b3957ce5)", () => {
+    const dirty = makeIndex([
+      null as unknown as LoadoutEntry,
+      123 as unknown as LoadoutEntry,
+      [] as unknown as LoadoutEntry,
+      makeEntry({ id: "valid-rule", summary: "Valid" }),
+    ]);
+    const result = mergeIndexes([{ name: "global", index: dirty }]);
+    assert.equal(result.entries.length, 1);
+    assert.equal(result.entries[0].id, "valid-rule");
+  });
 });

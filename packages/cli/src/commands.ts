@@ -622,10 +622,8 @@ function confirm(question: string): Promise<string> {
   });
 }
 
-export function rulesSplit(args: string[]): void {
-  void runSplit(args).catch((err) => {
-    fail("RULES_SPLIT_FAILED", `split failed: ${(err as Error).message}`);
-  });
+export async function rulesSplit(args: string[]): Promise<void> {
+  await runSplit(args);
 }
 
 async function runSplit(args: string[]): Promise<void> {
@@ -705,7 +703,7 @@ async function runSplit(args: string[]): Promise<void> {
   }
 
   const coreTokens = report.coreCandidate.reduce((sum, s) => sum + s.tokens_est, 0);
-  const index = generateRulesIndex(accepted, coreTokens, lazyLoad);
+  const index = generateRulesIndex(accepted, coreTokens, lazyLoad, filePath);
   const newClaudeMd = generateClaudeMd(report.coreCandidate, accepted, index, rulesDir, lazyLoad);
 
   if (dryRun) {
@@ -792,6 +790,7 @@ export function kernelResolve(args: string[]): void {
     globalDir: flag(args, "global"),
     orgPath: flag(args, "org"),
     sessionPath: flag(args, "session"),
+    allowProjectOverrideGlobal: hasFlag(args, "allow-project-override-global"),
   });
 
   if (json) {
@@ -840,13 +839,15 @@ export function kernelExplain(args: string[]): void {
   }
   const entryId = pos[0];
   const json = hasFlag(args, "json");
+  const allowProjectOverrideGlobal = hasFlag(args, "allow-project-override-global");
   const { layers } = resolveLoadout({
     projectRoot: flag(args, "project"),
     globalDir: flag(args, "global"),
     orgPath: flag(args, "org"),
     sessionPath: flag(args, "session"),
+    allowProjectOverrideGlobal,
   });
-  const explanation = explainEntry(entryId, layers);
+  const explanation = explainEntry(entryId, layers, { allowProjectOverrideGlobal });
   if (!explanation) {
     if (json) {
       log(JSON.stringify({ error: "NOT_FOUND", entryId }, null, 2));
@@ -862,7 +863,8 @@ export function kernelExplain(args: string[]): void {
   log(`  Final layer: ${GREEN}${explanation.finalLayer}${RESET}`);
   log(`  Override chain: ${explanation.overrideChain.join(" → ")}`);
   for (const def of explanation.definitions) {
-    log(`  ${def.layer}: ${def.priority}, ${def.tokens} tokens — ${def.summary}`);
+    const statusTag = def.blocked ? ` ${YELLOW}(blocked)${RESET}` : "";
+    log(`  ${def.layer}${statusTag}: ${def.priority}, ${def.tokens} tokens — ${def.summary}`);
   }
   log("");
 }

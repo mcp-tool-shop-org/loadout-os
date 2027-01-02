@@ -101,9 +101,20 @@ export interface AnalyzeMemoryOptions {
    * Optional pre-parsed non-subindex topic snapshots (e.g. from `syncSummaries`)
    * keyed by `snapshotFileKey(resolvedPath)` so refresh avoids re-reading and
    * re-parsing unchanged topic files. Index and sub-index files are always read
-   * fresh from disk.
+   * fresh from disk unless overridden via `virtualFiles`.
    */
   preloadedTopics?: Record<string, MemoryFileSnapshot>;
+  /**
+   * Optional in-memory UTF-8 file overrides keyed by `snapshotFileKey(absPath)`
+   * (e.g. proposed `MEMORY.md` and sub-index contents during `splitMemoryStore`
+   * verification), avoiding temp-directory copies and disk writes.
+   */
+  virtualFiles?: Record<string, string>;
+  /**
+   * When true, skip scanning the store directory for unreferenced orphan files.
+   * Useful for verification passes that only inspect referenced entries.
+   */
+  skipOrphanScan?: boolean;
 }
 
 /**
@@ -115,12 +126,18 @@ export function analyzeMemoryMd(
   filePath: string,
   opts?: AnalyzeMemoryOptions,
 ): MemoryAnalysis {
+  const virtualFiles = opts?.virtualFiles;
+  const rootKey = snapshotFileKey(filePath);
   let content: string;
-  try {
-    content = fs.readFileSync(filePath, "utf-8");
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    throw new Error(`Cannot read MEMORY.md at ${filePath}: ${msg}`);
+  if (virtualFiles && virtualFiles[rootKey] !== undefined) {
+    content = virtualFiles[rootKey]!;
+  } else {
+    try {
+      content = fs.readFileSync(filePath, "utf-8");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      throw new Error(`Cannot read MEMORY.md at ${filePath}: ${msg}`);
+    }
   }
 
   const fileDir = dirname(resolve(filePath));
@@ -178,6 +195,36 @@ export function analyzeMemoryMd(
     });
   };
 
+  const resolveVirtualRefInStore = (
+    refPath: string,
+    ...baseDirs: string[]
+  ): string | null => {
+    if (!virtualFiles) return null;
+    if (typeof refPath !== "string" || !refPath.trim() || refPath.includes("\0")) {
+      return null;
+    }
+    const trimmed = refPath.trim();
+    if (
+      trimmed.startsWith("/") ||
+      trimmed.startsWith("\\") ||
+      /^[a-zA-Z]:[\\/]/.test(trimmed) ||
+      trimmed === ".." ||
+      /(?:^|[\\/])\.\.(?:$|[\\/])/.test(trimmed)
+    ) {
+      return null;
+    }
+    for (const base of baseDirs) {
+      const candidate = resolve(base, trimmed);
+      if (
+        virtualFiles[snapshotFileKey(candidate)] !== undefined &&
+        isCanonicalInsideStoreRoot(candidate, canonicalStoreRoot)
+      ) {
+        return candidate;
+      }
+    }
+    return null;
+  };
+
   const expandIndexRefs = (
     refs: MemoryRef[],
     currentDir: string,
@@ -201,8 +248,12 @@ export function analyzeMemoryMd(
       referencedBasenames.add(basename(ref.path));
 
       const resolved =
+        resolveVirtualRefInStore(ref.path, currentDir, currentParentDir) ??
         resolveRefPathInStore(ref.path, canonicalStoreRoot, currentDir, currentParentDir) ??
-        (inSubindex ? resolveRefPathInStore(ref.path, canonicalStoreRoot, fileDir, parentDir) : null);
+        (inSubindex
+          ? resolveVirtualRefInStore(ref.path, fileDir, parentDir) ??
+            resolveRefPathInStore(ref.path, canonicalStoreRoot, fileDir, parentDir)
+          : null);
 
       if (!resolved) {
         expandedRefs.push(effectiveRef);
@@ -216,7 +267,8 @@ export function analyzeMemoryMd(
 
       const fileKey = snapshotFileKey(resolved);
       let fileSnap = snapshotFiles[fileKey];
-      if (!fileSnap && preloadedTopics) {
+      const virtualContent = virtualFiles?.[fileKey];
+      if (!fileSnap && virtualContent === undefined && preloadedTopics) {
         const preloaded = preloadedTopics[fileKey];
         // Never reuse preloaded index/sub-index files (syncSummaries may have rewritten them)
         if (preloaded && !preloaded.isSubindex && !/^index-.+\.md$/i.test(basename(ref.path))) {
@@ -226,12 +278,16 @@ export function analyzeMemoryMd(
       }
       if (!fileSnap) {
         let refContent: string;
-        try {
-          refContent = fs.readFileSync(resolved, "utf-8");
-        } catch {
-          expandedRefs.push(effectiveRef);
-          recordMissing(effectiveRef, sourceLabel);
-          continue;
+        if (virtualContent !== undefined) {
+          refContent = virtualContent;
+        } else {
+          try {
+            refContent = fs.readFileSync(resolved, "utf-8");
+          } catch {
+            expandedRefs.push(effectiveRef);
+            recordMissing(effectiveRef, sourceLabel);
+            continue;
+          }
         }
         const parsed = frontmatterHooks.parseFrontmatter(refContent);
         const subCheck = classifySubindexFromMetadata(ref.path, parsed.metadata);
@@ -321,7 +377,7 @@ export function analyzeMemoryMd(
   const visitedDirs = new Set<string>([
     process.platform === "win32" ? canonicalStoreRoot.toLowerCase() : canonicalStoreRoot,
   ]);
-  if (existsSync(fileDir)) {
+  if (!opts?.skipOrphanScan && existsSync(fileDir)) {
     try {
       for (const entry of readdirSync(fileDir)) {
         const fullPath = join(fileDir, entry);

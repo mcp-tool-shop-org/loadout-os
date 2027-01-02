@@ -242,3 +242,89 @@ describe("malformed signals.json (RUL-005)", () => {
     );
   });
 });
+
+describe("stats command schema validation and output (84a5ac94)", () => {
+  function runInCwd(cwd: string, ...args: string[]): string {
+    return execFileSync(process.execPath, [CLI, ...args], {
+      encoding: "utf8",
+      timeout: 5000,
+      cwd,
+    });
+  }
+
+  function runFailInCwd(cwd: string, ...args: string[]): { status: number; stderr: string } {
+    try {
+      execFileSync(process.execPath, [CLI, ...args], {
+        encoding: "utf8",
+        timeout: 5000,
+        cwd,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      return { status: 0, stderr: "" };
+    } catch (e) {
+      const err = e as { status?: number; stderr?: string };
+      return { status: err.status ?? -1, stderr: err.stderr ?? "" };
+    }
+  }
+
+  it("reports monolithic and split stats in both JSON and human-readable forms", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "rules-stats-ok-"));
+    const claudeDir = join(tmp, ".claude");
+    mkdirSync(claudeDir, { recursive: true });
+    const claudeMd = join(claudeDir, "CLAUDE.md");
+    writeFileSync(
+      claudeMd,
+      [
+        "# Project",
+        "",
+        "## GitHub Actions Rules",
+        "CI minutes are finite. Every workflow must be paths-gated.",
+        ...Array(20).fill("Detail line for a long extractable section."),
+      ].join("\n"),
+      "utf8",
+    );
+
+    const monoJson = JSON.parse(runInCwd(tmp, "stats", "--json", claudeMd)) as {
+      mode: string;
+      budget: { savingsPct: number };
+    };
+    assert.equal(monoJson.mode, "monolithic");
+    assert.equal(monoJson.budget.savingsPct, 0);
+
+    // Split into .claude/loadout with --lazy and verify stats --lazy works
+    runInCwd(tmp, "split", "--lazy", "--yes", claudeMd);
+    const splitJson = JSON.parse(runInCwd(tmp, "stats", "--lazy", "--json", claudeMd)) as {
+      mode: string;
+      rules: Array<{ id: string }>;
+    };
+    assert.equal(splitJson.mode, "split");
+    assert.ok(splitJson.rules.length >= 1);
+
+    const splitText = runInCwd(tmp, "stats", "--lazy", claudeMd);
+    assert.match(splitText, /claude-rules stats/);
+    assert.match(splitText, /Savings vs monolithic/);
+  });
+
+  it("emits structured INVALID_INDEX instead of RUNTIME_FATAL on malformed index.json structures", () => {
+    const malformedPayloads = [
+      "{}",
+      "[]",
+      JSON.stringify({ entries: [null], budget: {} }),
+      JSON.stringify({ entries: [{ id: "missing-fields" }], budget: {} }),
+      JSON.stringify({ entries: [], budget: null }),
+    ];
+
+    for (const payload of malformedPayloads) {
+      const tmp = mkdtempSync(join(tmpdir(), "rules-stats-bad-"));
+      const rulesDir = join(tmp, ".claude", "rules");
+      mkdirSync(rulesDir, { recursive: true });
+      writeFileSync(join(rulesDir, "index.json"), payload, "utf8");
+
+      const { status, stderr } = runFailInCwd(tmp, "stats");
+      assert.equal(status, 1, `expected exit 1 for payload ${payload}, got ${status} (${stderr})`);
+      assert.ok(stderr.includes("INVALID_INDEX"), `expected INVALID_INDEX for ${payload}, got:\n${stderr}`);
+      assert.ok(stderr.includes("claude-rules validate"), `expected validate hint, got:\n${stderr}`);
+      assert.ok(!stderr.includes("RUNTIME_FATAL"), `unexpected RUNTIME_FATAL for ${payload}:\n${stderr}`);
+    }
+  });
+});

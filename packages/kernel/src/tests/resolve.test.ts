@@ -365,28 +365,94 @@ describe("explainEntry", () => {
     assert.deepEqual(result.overrideChain, ["global"]);
   });
 
-  it("explains entry overridden across layers", () => {
+  it("explains entry across layers while enforcing default global-layer protection (and opt-in override)", () => {
     const layers = makeLayers();
+    // Default policy: org overrides global, project is blocked from overriding global-defined ID
     const result = explainEntry("auth", layers)!;
 
     assert.equal(result.id, "auth");
-    assert.equal(result.finalLayer, "project");
+    assert.equal(result.finalLayer, "org");
     assert.equal(result.definitions.length, 3);
     assert.equal(result.isConflict, true);
     assert.deepEqual(result.overrideChain, ["global", "org", "project"]);
+    assert.deepEqual(result.blockedLayers, ["project"]);
 
     // Verify each definition
     assert.equal(result.definitions[0].layer, "global");
     assert.equal(result.definitions[0].summary, "Global auth");
     assert.equal(result.definitions[0].priority, "domain");
+    assert.equal(result.definitions[0].blocked, undefined);
 
     assert.equal(result.definitions[1].layer, "org");
     assert.equal(result.definitions[1].summary, "Org auth");
     assert.equal(result.definitions[1].priority, "core");
+    assert.equal(result.definitions[1].blocked, undefined);
 
     assert.equal(result.definitions[2].layer, "project");
     assert.equal(result.definitions[2].summary, "Project auth");
     assert.deepEqual(result.definitions[2].keywords, ["auth", "jwt"]);
+    assert.equal(result.definitions[2].blocked, true);
+
+    // Explicit opt-in allows project to win
+    const optedIn = explainEntry("auth", layers, { allowProjectOverrideGlobal: true })!;
+    assert.equal(optedIn.finalLayer, "project");
+    assert.equal(optedIn.blockedLayers, undefined);
+    assert.equal(optedIn.definitions[2].blocked, undefined);
+  });
+
+  it("reports global as finalLayer for [global, project] collision by default (matching resolveLoadout)", () => {
+    const layers: DiscoveredLayer[] = [
+      {
+        name: "global",
+        path: "/global/index.json",
+        index: makeIndex([makeEntry({ id: "policy", summary: "Global policy" })]),
+      },
+      {
+        name: "project",
+        path: "/project/.claude/loadout/index.json",
+        index: makeIndex([makeEntry({ id: "policy", summary: "Project policy" })]),
+      },
+    ];
+    const explained = explainEntry("policy", layers)!;
+    assert.equal(explained.finalLayer, "global");
+    assert.deepEqual(explained.blockedLayers, ["project"]);
+    assert.equal(explained.definitions[1].blocked, true);
+
+    const optedIn = explainEntry("policy", layers, { allowProjectOverrideGlobal: true })!;
+    assert.equal(optedIn.finalLayer, "project");
+    assert.equal(optedIn.blockedLayers, undefined);
+  });
+
+  it("ignores null and non-object entries without throwing TypeError (b3957ce5)", () => {
+    const { root, globalDir, projectRoot } = setupTmpDirs();
+    try {
+      // discoverLayers marks index with null entry as malformed instead of crashing
+      writeFileSync(
+        join(globalDir, "index.json"),
+        JSON.stringify({ version: "1.0.0", generated: "2026-01-01T00:00:00Z", entries: [null, makeEntry({ id: "ok" })] }),
+      );
+      const { layers, searched } = discoverLayers({ globalDir, projectRoot });
+      assert.equal(layers.length, 0);
+      assert.equal(searched.find((s) => s.name === "global")?.malformed, true);
+
+      // explainEntry with manually constructed malformed entries skips them safely
+      const dirtyLayers: DiscoveredLayer[] = [
+        {
+          name: "global",
+          path: "/global/index.json",
+          index: makeIndex([
+            null as unknown as LoadoutEntry,
+            "bad" as unknown as LoadoutEntry,
+            makeEntry({ id: "safe-rule", summary: "Safe" }),
+          ]),
+        },
+      ];
+      const explained = explainEntry("safe-rule", dirtyLayers)!;
+      assert.equal(explained.finalLayer, "global");
+      assert.equal(explainEntry("missing", dirtyLayers), null);
+    } finally {
+      cleanup(root);
+    }
   });
 
   it("returns null for unknown entry", () => {

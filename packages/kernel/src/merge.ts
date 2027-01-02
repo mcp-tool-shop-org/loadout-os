@@ -43,7 +43,19 @@ export function mergeIndexes(
   const blockedIds = new Set<string>();
 
   for (const { name, index } of layers) {
+    if (!index || typeof index !== "object" || !Array.isArray(index.entries)) {
+      continue;
+    }
     for (const entry of index.entries) {
+      if (
+        !entry ||
+        typeof entry !== "object" ||
+        Array.isArray(entry) ||
+        typeof entry.id !== "string" ||
+        !entry.id
+      ) {
+        continue;
+      }
       // Track all layers that define this ID
       const existing = idLayers.get(entry.id) ?? [];
       existing.push(name);

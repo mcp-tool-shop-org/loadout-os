@@ -203,7 +203,7 @@ test("doctor: defaultDoctorPaths points hookSource at bundled apps/hook/dist/loa
 // ════════════════════════════════════════════════════════════════
 
 import { parseFrontmatter, serializeFrontmatter } from "@mcptoolshop/ai-loadout";
-import { analyzeMemoryMd, generateIndex } from "@mcptoolshop/claude-memories";
+import { analyzeMemoryMd, frontmatterHooks, generateIndex } from "@mcptoolshop/claude-memories";
 import { PRETOOL_RULES } from "../pretool-rules.js";
 
 test("Part 4.1: provenance & triad frontmatter fields read at top-level or under metadata, and carried into index entries", () => {
@@ -1421,6 +1421,64 @@ test("F2: doctor surfaces config warnings when profiles.json tries to set block 
     assert.match(cfgCheck.message, /release-reminder.*release/);
     assert.match(cfgCheck.message, /block is not allowed for a warn-only rule; using warn/);
     assert.doesNotMatch(cfgCheck.message, /docs/);
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test("c33d10f1: doctor skips re-reading regular topic files and caches shared profile store analysis", () => {
+  const sb = makeSandbox({ withCore: true, withUsage: true, withSettingsHook: true });
+  try {
+    // Add 8 regular topic files referenced by MEMORY.md and NO index.json inside storeDir
+    const topicLines: string[] = [];
+    for (let i = 1; i <= 8; i++) {
+      const f = `topic-${i}.md`;
+      writeFileSync(
+        join(sb.storeDir, f),
+        `---\nid: topic-${i}\nname: Topic ${i}\ndescription: Topic ${i} summary\n---\n# Topic ${i}\n`,
+        "utf-8",
+      );
+      topicLines.push(`- [Topic ${i}](${f}) — Topic ${i} summary`);
+    }
+    writeFileSync(
+      sb.memoryMd,
+      ["# Memory", "", "## Topics", ...topicLines, ""].join("\n"),
+      "utf-8",
+    );
+
+    const origParse = frontmatterHooks.parseFrontmatter;
+    let parseCount = 0;
+    frontmatterHooks.parseFrontmatter = (raw: string) => {
+      parseCount++;
+      return origParse(raw);
+    };
+    try {
+      const res = runDoctor({
+        ...pathsFor(sb),
+        profileStores: {
+          alpha: sb.storeDir,
+          beta: sb.storeDir,
+          gamma: sb.storeDir,
+        },
+        rules: [
+          {
+            ...PRETOOL_RULES[1],
+            id: "check-topic-1",
+            memory: { alpha: "topic-1", beta: "topic-2", gamma: "topic-3" },
+            skill: "none",
+            skillNoneReason: "test",
+          },
+        ],
+      });
+      assert.equal(find(res.checks, "triad-memories").status, "pass");
+      // Expected parses: 1 (MEMORY.md) + 8 (topic files) = 9 (NOT 9 + 8 sub-index re-reads + 3*9 profile re-analyses = 44!)
+      assert.ok(
+        parseCount <= 10,
+        `Expected <= 10 frontmatter parses across 8 topics + 3 shared profiles, got ${parseCount}`,
+      );
+    } finally {
+      frontmatterHooks.parseFrontmatter = origParse;
+    }
   } finally {
     sb.cleanup();
   }

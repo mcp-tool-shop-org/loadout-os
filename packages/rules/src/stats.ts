@@ -13,6 +13,75 @@ import { log, fail, BOLD, DIM, RESET, CYAN, GREEN, YELLOW } from "./console.js";
 import { positionalArgs, flagValue, hasFlag } from "./console.js";
 import type { RuleIndex } from "./types.js";
 
+function validateParsedRuleIndex(parsed: unknown): RuleIndex {
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    fail(
+      "INVALID_INDEX",
+      "index.json must be a JSON object",
+      "Run 'claude-rules validate' to diagnose",
+    );
+  }
+  const obj = parsed as Record<string, unknown>;
+  if (!Array.isArray(obj.entries)) {
+    fail(
+      "INVALID_INDEX",
+      "index.json is missing a valid 'entries' array",
+      "Run 'claude-rules validate' to diagnose",
+    );
+  }
+  for (let i = 0; i < obj.entries.length; i++) {
+    const e = obj.entries[i];
+    if (!e || typeof e !== "object" || Array.isArray(e)) {
+      fail(
+        "INVALID_INDEX",
+        `index.json entry[${i}] is null or not an object`,
+        "Run 'claude-rules validate' to diagnose",
+      );
+    }
+    const rec = e as Record<string, unknown>;
+    if (
+      typeof rec.id !== "string" ||
+      typeof rec.path !== "string" ||
+      typeof rec.priority !== "string" ||
+      !Array.isArray(rec.keywords) ||
+      typeof rec.tokens_est !== "number" ||
+      !Number.isFinite(rec.tokens_est) ||
+      typeof rec.lines !== "number" ||
+      !Number.isFinite(rec.lines)
+    ) {
+      fail(
+        "INVALID_INDEX",
+        `index.json entry[${i}] is missing required fields (id, path, priority, keywords, tokens_est, lines)`,
+        "Run 'claude-rules validate' to diagnose",
+      );
+    }
+  }
+  if (!obj.budget || typeof obj.budget !== "object" || Array.isArray(obj.budget)) {
+    fail(
+      "INVALID_INDEX",
+      "index.json is missing a valid 'budget' object",
+      "Run 'claude-rules validate' to diagnose",
+    );
+  }
+  const budget = obj.budget as Record<string, unknown>;
+  if (
+    budget.avg_task_load_observed !== undefined &&
+    budget.avg_task_load_observed !== null &&
+    (typeof budget.avg_task_load_observed !== "number" ||
+      !Number.isFinite(budget.avg_task_load_observed))
+  ) {
+    fail(
+      "INVALID_INDEX",
+      "index.json budget.avg_task_load_observed must be a number or null",
+      "Run 'claude-rules validate' to diagnose",
+    );
+  }
+  if (budget.avg_task_load_observed === undefined) {
+    budget.avg_task_load_observed = null;
+  }
+  return parsed as RuleIndex;
+}
+
 // ── CLI command: stats ─────────────────────────────────────────
 export async function cmdStats(args: string[]): Promise<void> {
   const jsonMode = hasFlag(args, "--json");
@@ -68,10 +137,10 @@ export async function cmdStats(args: string[]): Promise<void> {
     return;
   }
 
-  // Parse index
-  let index: RuleIndex;
+  // Parse and validate index shape
+  let parsed: unknown;
   try {
-    index = JSON.parse(readFileSync(indexPath, "utf8")) as RuleIndex;
+    parsed = JSON.parse(readFileSync(indexPath, "utf8"));
   } catch {
     fail(
       "INVALID_INDEX",
@@ -79,6 +148,7 @@ export async function cmdStats(args: string[]): Promise<void> {
       "Run 'claude-rules validate' to diagnose",
     );
   }
+  const index = validateParsedRuleIndex(parsed);
 
   // Read actual CLAUDE.md for current always-loaded cost
   const claudeMdPath = resolveClaudeMd(positionalArgs(args, ["--rules-dir"]));
@@ -116,12 +186,8 @@ export async function cmdStats(args: string[]): Promise<void> {
   const weightedTaskLoad =
     totalKeywords > 0
       ? Math.round(
-          index.entries.reduce((sum, r) => {
-            const absPath = resolve(repoRoot, r.path);
-            let tokens = r.tokens_est;
-            if (existsSync(absPath)) {
-              tokens = estimateTokens(readFileSync(absPath, "utf8"));
-            }
+          index.entries.reduce((sum, r, i) => {
+            const tokens = ruleStats[i]?.tokens ?? r.tokens_est;
             const weight = Math.max(r.keywords.length, 1) / totalKeywords;
             return sum + tokens * weight;
           }, 0),

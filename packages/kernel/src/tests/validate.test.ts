@@ -103,4 +103,18 @@ describe("validateIndex", () => {
     const issues = validateIndex(index);
     assert.ok(issues.some((i) => i.code === "BAD_TOKEN_EST"));
   });
+
+  it("emits structured INVALID_ENTRY / INVALID_INDEX instead of crashing on null or non-object inputs (b3957ce5)", () => {
+    const indexWithNull = makeIndex([
+      null as unknown as LoadoutEntry,
+      "not-an-entry" as unknown as LoadoutEntry,
+      makeEntry({ id: "good-entry" }),
+    ]);
+    const entryIssues = validateIndex(indexWithNull);
+    const invalidEntries = entryIssues.filter((i) => i.code === "INVALID_ENTRY");
+    assert.equal(invalidEntries.length, 2);
+
+    const nullIndexIssues = validateIndex(null as unknown as LoadoutIndex);
+    assert.ok(nullIndexIssues.some((i) => i.code === "INVALID_INDEX"));
+  });
 });

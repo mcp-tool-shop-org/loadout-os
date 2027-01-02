@@ -82,6 +82,7 @@ function getResolveOpts(args: string[]): ResolveOptions {
     globalDir: getPathFlag(args, "global"),
     orgPath: getPathFlag(args, "org"),
     sessionPath: getPathFlag(args, "session"),
+    allowProjectOverrideGlobal: hasFlag(args, "allow-project-override-global"),
   };
 }
 
@@ -437,7 +438,9 @@ function cmdExplain(args: string[]) {
   const json = hasFlag(args, "json");
 
   const { layers } = resolveLoadout(opts);
-  const explanation = explainEntry(entryId, layers);
+  const explanation = explainEntry(entryId, layers, {
+    allowProjectOverrideGlobal: opts.allowProjectOverrideGlobal,
+  });
 
   if (!explanation) {
     if (json) {
@@ -463,8 +466,12 @@ function cmdExplain(args: string[]) {
 
   for (const def of explanation.definitions) {
     const isWinner = def.layer === explanation.finalLayer;
-    const marker = isWinner ? `${GREEN}★${RESET}` : `${DIM}○${RESET}`;
-    const layerLabel = isWinner ? `${GREEN}${def.layer}${RESET}` : `${DIM}${def.layer}${RESET}`;
+    const marker = isWinner ? `${GREEN}★${RESET}` : def.blocked ? `${RED}✕${RESET}` : `${DIM}○${RESET}`;
+    const layerLabel = isWinner
+      ? `${GREEN}${def.layer}${RESET}`
+      : def.blocked
+        ? `${YELLOW}${def.layer} (blocked)${RESET}`
+        : `${DIM}${def.layer}${RESET}`;
 
     log(`  ${marker} ${layerLabel}`);
     log(`    Summary:  ${isWinner ? def.summary : `${DIM}${def.summary}${RESET}`}`);

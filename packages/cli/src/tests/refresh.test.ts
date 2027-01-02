@@ -1756,3 +1756,55 @@ test("2e134b29: runSnapshotAndMirror skips symlinked store .md files and refuses
   }
 });
 
+test("a7f54cad: refresh --project refuses to silently overwrite a lazy rules index without --allow-store-change", () => {
+  const sb = makeRefreshSandbox({ valid: true });
+  try {
+    const proj = join(sb.dir, "proj-with-lazy-rules");
+    const dest = projectDest(proj);
+    mkdirSync(dirname(dest), { recursive: true });
+
+    // 1. Newly stamped lazy rules index (source_kind: "rules" + source + source_store)
+    writeFileSync(
+      dest,
+      JSON.stringify({
+        version: "1.0.0",
+        generated: new Date().toISOString(),
+        source: join(proj, "CLAUDE.md"),
+        source_store: proj,
+        source_kind: "rules",
+        lazyLoad: true,
+        entries: [],
+        budget: { always_loaded_est: 0, on_demand_total_est: 0, avg_task_load_est: 0, avg_task_load_observed: null },
+      }),
+      "utf-8",
+    );
+    assert.throws(
+      () => runRefresh({ store: sb.storeDir, project: proj }),
+      (err: unknown) => err instanceof RefreshError && err.code === "STORE_MISMATCH" && err.exitCode === 2,
+    );
+
+    // 2. Legacy lazy rules index (lazyLoad: true, no source/source_store fields)
+    writeFileSync(
+      dest,
+      JSON.stringify({
+        version: "1.0.0",
+        generated: new Date().toISOString(),
+        lazyLoad: true,
+        entries: [],
+        budget: { always_loaded_est: 0, on_demand_total_est: 0, avg_task_load_est: 0, avg_task_load_observed: null },
+      }),
+      "utf-8",
+    );
+    assert.throws(
+      () => runRefresh({ store: sb.storeDir, project: proj }),
+      (err: unknown) => err instanceof RefreshError && err.code === "STORE_MISMATCH" && err.exitCode === 2,
+    );
+
+    // 3. Explicit --allow-store-change overrides safely
+    const allowed = runRefresh({ store: sb.storeDir, project: proj, allowStoreChange: true });
+    assert.equal(allowed.wrote, true);
+  } finally {
+    sb.cleanup();
+  }
+});
+

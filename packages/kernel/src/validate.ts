@@ -22,6 +22,15 @@ const VALID_PRIORITIES = new Set(["core", "domain", "manual"]);
 export function validateIndex(index: LoadoutIndex): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
 
+  if (!index || typeof index !== "object" || Array.isArray(index)) {
+    issues.push({
+      severity: "error",
+      code: "INVALID_INDEX",
+      message: "Index must be a JSON object",
+    });
+    return issues;
+  }
+
   // Version check
   if (!index.version) {
     issues.push({
@@ -53,9 +62,20 @@ export function validateIndex(index: LoadoutIndex): ValidationIssue[] {
   // Per-entry validation
   const ids = new Set<string>();
 
-  for (const entry of index.entries) {
+  for (let i = 0; i < index.entries.length; i++) {
+    const entry = index.entries[i];
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      issues.push({
+        severity: "error",
+        code: "INVALID_ENTRY",
+        message: `Entry at index ${i} is null or not an object`,
+        hint: "Remove null or malformed elements from entries[]",
+      });
+      continue;
+    }
+
     // ID required
-    if (!entry.id) {
+    if (!entry.id || typeof entry.id !== "string") {
       issues.push({
         severity: "error",
         code: "MISSING_ID",
