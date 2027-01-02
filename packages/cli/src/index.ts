@@ -122,6 +122,7 @@ export {
   printRefreshAndon,
   dispatchRefresh,
   rewritePathsAbsolute,
+  rewritePathsForProject,
   defaultDest,
   resolveDefaultStore,
   RefreshError,

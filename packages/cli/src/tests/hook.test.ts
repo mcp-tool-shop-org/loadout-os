@@ -22,7 +22,8 @@ import fs, {
   symlinkSync,
   utimesSync,
 } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { homedir, tmpdir } from "node:os";
 
 import {
@@ -37,7 +38,10 @@ import {
 import { runRefresh } from "../refresh.js";
 import { defaultDoctorPaths } from "../doctor.js";
 
-const HOOK = defaultHookPath(process.cwd());
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
+const HOOK = existsSync(defaultHookPath(process.cwd()))
+  ? defaultHookPath(process.cwd())
+  : defaultHookPath(REPO_ROOT);
 
 test("hook test: runs the hook against a sample prompt (when hook present)", () => {
   if (!existsSync(HOOK)) {
@@ -941,6 +945,187 @@ describe("Part A: loadout-hook.mjs project-layer support", () => {
       assert.equal(nearRes.status, 0);
       assert.equal(nearRes.stdout, "");
       assert.match(nearRes.stderr, /top near-misses:/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("11. d3da3358: refreshed in-project entries, legacy in-project absolute paths, and trusted profiles.json external stores surface in loadout-hook.mjs", () => {
+    assert.ok(existsSync(HOOK), `Expected bundled hook at ${HOOK}`);
+    const root = mkdtempSync(join(tmpdir(), "loadout-part-a-d3da3358-"));
+    try {
+      const homeDir = join(root, "home");
+      const globalDir = join(homeDir, ".ai-loadout");
+      const projectRoot = join(root, "proj");
+      const inProjectStore = join(projectRoot, "memory");
+      const outsideUntrusted = join(root, "untrusted-outside");
+      mkdirSync(globalDir, { recursive: true });
+      mkdirSync(inProjectStore, { recursive: true });
+      mkdirSync(outsideUntrusted, { recursive: true });
+
+      writeFileSync(
+        join(inProjectStore, "deploy-rules.md"),
+        [
+          "---",
+          "name: deploy-rules",
+          "description: Canary deployment checklist for release rollouts",
+          "priority: domain",
+          "keywords:",
+          "  - canary",
+          "  - rollout",
+          "  - deployment",
+          "---",
+          "# Canary Deployment",
+          "Check health metrics before shifting traffic.",
+          "",
+        ].join("\n"),
+        "utf-8",
+      );
+      writeFileSync(
+        join(inProjectStore, "MEMORY.md"),
+        "# Project Memory\n- [Canary Deploy](deploy-rules.md) — Canary deployment checklist for release rollouts\n",
+        "utf-8",
+      );
+      writeFileSync(join(outsideUntrusted, "secret.md"), "# Secret\n", "utf-8");
+
+      // (a) Fresh `runRefresh --project` against an in-project store writes clean
+      // project-relative paths AND the real hook injects them.
+      const refreshed = runRefresh({ store: inProjectStore, project: projectRoot });
+      assert.equal(refreshed.wrote, true);
+      const writtenIndex = JSON.parse(readFileSync(refreshed.dest, "utf-8"));
+      assert.equal(writtenIndex.entries.length, 1);
+      assert.equal(writtenIndex.entries[0].path, "memory/deploy-rules.md");
+
+      const freshHookRes = invokeHookRaw({
+        sandboxHome: homeDir,
+        cwd: projectRoot,
+        payloadCwd: projectRoot,
+        prompt: "run the canary rollout deployment checklist",
+      });
+      assert.equal(freshHookRes.status, 0);
+      assert.ok(freshHookRes.stdout.trim().length > 0, "freshly refreshed project entry must inject");
+      const freshCtx: string = JSON.parse(freshHookRes.stdout).hookSpecificOutput.additionalContext;
+      assert.ok(freshCtx.includes("[loadout-hook] Project memory entries"));
+      assert.ok(freshCtx.includes("memory/deploy-rules.md"));
+
+      // (b) Legacy already-refreshed project index containing an in-project absolute path
+      // is accepted & normalized by loadout-hook.mjs, while an out-of-root absolute path is still dropped.
+      const legacyIndexPath = join(projectRoot, ".claude", "loadout", "index.json");
+      writeFileSync(
+        legacyIndexPath,
+        JSON.stringify(
+          makeTestIndex([
+            {
+              id: "legacy-in-proj-abs",
+              path: join(inProjectStore, "deploy-rules.md"),
+              keywords: ["canary", "rollout", "deployment"],
+              summary: "Legacy in-project absolute entry",
+            },
+            {
+              id: "outside-abs-escape",
+              path: join(outsideUntrusted, "secret.md"),
+              keywords: ["canary", "rollout", "deployment"],
+              summary: "Untrusted external absolute entry",
+            },
+          ]),
+        ),
+        "utf-8",
+      );
+
+      const legacyHookRes = invokeHookRaw({
+        sandboxHome: homeDir,
+        cwd: projectRoot,
+        payloadCwd: projectRoot,
+        prompt: "run the canary rollout deployment checklist",
+      });
+      assert.equal(legacyHookRes.status, 0);
+      const legacyCtx: string = JSON.parse(legacyHookRes.stdout).hookSpecificOutput.additionalContext;
+      assert.ok(legacyCtx.includes("legacy-in-proj-abs"));
+      assert.ok(legacyCtx.includes("memory/deploy-rules.md"));
+      assert.ok(!legacyCtx.includes("outside-abs-escape"));
+      assert.ok(!legacyCtx.includes("secret.md"));
+
+      // (c) External store explicitly trusted in ~/.ai-loadout/profiles.json projectStores:
+      // runRefresh keeps absolute paths for external store and loadout-hook.mjs surfaces them
+      // while still rejecting untrusted external directories.
+      const externalProject = join(root, "ext-proj");
+      const trustedExternalStore = join(root, "shared-store");
+      mkdirSync(externalProject, { recursive: true });
+      mkdirSync(trustedExternalStore, { recursive: true });
+      writeFileSync(
+        join(trustedExternalStore, "shared-policy.md"),
+        [
+          "---",
+          "name: shared-policy",
+          "description: Shared external policy for billing audits",
+          "priority: domain",
+          "keywords:",
+          "  - billing",
+          "  - ledger",
+          "  - audit",
+          "---",
+          "# Billing Audit",
+          "",
+        ].join("\n"),
+        "utf-8",
+      );
+      writeFileSync(
+        join(trustedExternalStore, "MEMORY.md"),
+        "# Shared Store\n- [Shared Policy](shared-policy.md) — Shared external policy for billing audits\n",
+        "utf-8",
+      );
+      const profilesPath = join(globalDir, "profiles.json");
+      writeFileSync(
+        profilesPath,
+        JSON.stringify({
+          profiles: {
+            [externalProject]: {
+              profile: "billing",
+              store: trustedExternalStore,
+            },
+          },
+        }),
+        "utf-8",
+      );
+
+      const extRefreshed = runRefresh({ project: externalProject, profilesPath });
+      assert.equal(extRefreshed.wrote, true);
+      const extHookRes = invokeHookRaw({
+        sandboxHome: homeDir,
+        cwd: externalProject,
+        payloadCwd: externalProject,
+        prompt: "verify billing ledger audit policy",
+      });
+      assert.equal(extHookRes.status, 0);
+      assert.ok(extHookRes.stdout.trim().length > 0, "trusted external projectStore entry must inject");
+      const extCtx: string = JSON.parse(extHookRes.stdout).hookSpecificOutput.additionalContext;
+      assert.ok(extCtx.includes("shared-policy.md"));
+
+      // Untrusted external store (not in profiles.json) is still rejected
+      const untrustedProject = join(root, "untrusted-ext-proj");
+      mkdirSync(join(untrustedProject, ".claude", "loadout"), { recursive: true });
+      writeFileSync(
+        join(untrustedProject, ".claude", "loadout", "index.json"),
+        JSON.stringify(
+          makeTestIndex([
+            {
+              id: "untrusted-ext",
+              path: join(outsideUntrusted, "secret.md"),
+              keywords: ["billing", "ledger", "audit"],
+              summary: "Untrusted external store entry",
+            },
+          ]),
+        ),
+        "utf-8",
+      );
+      const untrustedRes = invokeHookRaw({
+        sandboxHome: homeDir,
+        cwd: untrustedProject,
+        payloadCwd: untrustedProject,
+        prompt: "verify billing ledger audit policy",
+      });
+      assert.equal(untrustedRes.status, 0);
+      assert.equal(untrustedRes.stdout.trim(), "", "untrusted external absolute entry must be dropped");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
