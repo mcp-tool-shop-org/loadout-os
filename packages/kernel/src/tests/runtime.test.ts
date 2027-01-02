@@ -187,6 +187,93 @@ describe("planLoad", () => {
     assert.equal(plan.onDemand.length, 1);
     cleanup(root);
   });
+
+  it("3a6d1c4c: forwards minScore threshold to matchLoadout while preserving core preload entries", () => {
+    const { root, globalDir, projectRoot } = setup();
+    try {
+      writeProjectIndex(projectRoot, makeIndex([
+        makeEntry({ id: "core-law", priority: "core", keywords: ["unrelated"], tokens_est: 80 }),
+        makeEntry({
+          id: "single-hit",
+          priority: "domain",
+          keywords: ["deploy", "alpha", "beta", "gamma", "delta"],
+          tokens_est: 120,
+        }),
+        makeEntry({
+          id: "strong-hit",
+          priority: "domain",
+          keywords: ["deploy", "release", "publish"],
+          tokens_est: 200,
+        }),
+      ]));
+
+      // Default floor (0.1) includes single-keyword hit (score 0.2)
+      const defaultPlan = planLoad("deploy release publish", { globalDir, projectRoot });
+      assert.deepEqual(
+        defaultPlan.onDemand.map((m) => m.entry.id).sort(),
+        ["single-hit", "strong-hit"],
+      );
+
+      // Higher minScore (0.5) filters out the single-keyword hit while keeping strong-hit and core-law
+      const strictPlan = planLoad("deploy release publish", {
+        globalDir,
+        projectRoot,
+        minScore: 0.5,
+      });
+      assert.deepEqual(strictPlan.preload.map((m) => m.entry.id), ["core-law"]);
+      assert.deepEqual(strictPlan.onDemand.map((m) => m.entry.id), ["strong-hit"]);
+      assert.ok(strictPlan.manual.some((e) => e.id === "single-hit"));
+    } finally {
+      cleanup(root);
+    }
+  });
+
+  it("3a6d1c4c: exposes searched layer diagnostics including malformed parse errors", () => {
+    const { root, globalDir, projectRoot } = setup();
+    try {
+      writeFileSync(
+        join(globalDir, "index.json"),
+        JSON.stringify(makeIndex([makeEntry({ id: "global-ok", keywords: ["safety"] })])),
+      );
+      writeFileSync(join(projectRoot, ".claude", "loadout", "index.json"), "{ invalid json", "utf-8");
+
+      const plan = planLoad("safety check", { globalDir, projectRoot });
+      assert.deepEqual(plan.layerNames, ["global"]);
+      assert.equal(plan.onDemand.length, 1);
+
+      const globalLayer = plan.searched.find((s) => s.name === "global");
+      const projectLayer = plan.searched.find((s) => s.name === "project");
+      assert.equal(globalLayer?.found, true);
+      assert.equal(globalLayer?.malformed, undefined);
+      assert.equal(projectLayer?.found, false);
+      assert.equal(projectLayer?.malformed, true);
+      assert.ok(typeof projectLayer?.error === "string" && projectLayer.error.length > 0);
+    } finally {
+      cleanup(root);
+    }
+  });
+
+  it("3a6d1c4c: guards preloadTokens and onDemandTokens against invalid, missing, and negative tokens_est", () => {
+    const { root, globalDir, projectRoot } = setup();
+    try {
+      writeProjectIndex(projectRoot, makeIndex([
+        makeEntry({ id: "core-good", priority: "core", tokens_est: 100 }),
+        makeEntry({ id: "core-undef", priority: "core", tokens_est: undefined as unknown as number }),
+        makeEntry({ id: "core-neg", priority: "core", tokens_est: -40 }),
+        makeEntry({ id: "dom-good", priority: "domain", keywords: ["deploy"], tokens_est: 250 }),
+        makeEntry({ id: "dom-str", priority: "domain", keywords: ["deploy"], tokens_est: "bad" as unknown as number }),
+        makeEntry({ id: "dom-undef", priority: "domain", keywords: ["deploy"], tokens_est: undefined as unknown as number }),
+      ]));
+
+      const plan = planLoad("deploy now", { globalDir, projectRoot });
+      assert.equal(Number.isFinite(plan.preloadTokens), true);
+      assert.equal(Number.isFinite(plan.onDemandTokens), true);
+      assert.equal(plan.preloadTokens, 100);
+      assert.equal(plan.onDemandTokens, 250);
+    } finally {
+      cleanup(root);
+    }
+  });
 });
 
 // ── recordLoad ───────────────────────────────────────────────────

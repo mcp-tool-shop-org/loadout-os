@@ -22,14 +22,15 @@ import type {
   MergeConflict,
 } from "./types.js";
 import { resolveLoadout } from "./resolve.js";
-import type { ResolveOptions } from "./resolve.js";
+import type { ResolveOptions, SearchedLayer } from "./resolve.js";
 import { matchLoadout, lookupEntry } from "./match.js";
+import type { MatchOptions } from "./match.js";
 import { recordUsage } from "./usage.js";
 
 // ── Types ────────────────────────────────────────────────────────
 
 /** Options for the agent runtime. */
-export interface RuntimeOptions extends ResolveOptions {
+export interface RuntimeOptions extends ResolveOptions, MatchOptions {
   /** Path to the usage JSONL file. When set, recordLoad() appends events. */
   usagePath?: string;
   /** Session-local task identifier for usage tracking. */
@@ -52,6 +53,8 @@ export interface LoadPlan {
   conflicts: MergeConflict[];
   /** Which layers contributed to this plan. */
   layerNames: string[];
+  /** Every layer location searched, including malformed parse errors. */
+  searched: SearchedLayer[];
   /** Total token cost of preloaded entries. */
   preloadTokens: number;
   /** Total token cost of on-demand entries. */
@@ -75,8 +78,12 @@ export interface LoadPlan {
  * - Only load `manual` entries via explicit user/agent request
  */
 export function planLoad(task: string, opts?: RuntimeOptions): LoadPlan {
-  const { merged, layers } = resolveLoadout(opts);
-  const matches = matchLoadout(task, merged);
+  const { merged, layers, searched } = resolveLoadout(opts);
+  const matches = matchLoadout(
+    task,
+    merged,
+    opts?.minScore !== undefined ? { minScore: opts.minScore } : undefined,
+  );
 
   const preload: MatchResult[] = [];
   const onDemand: MatchResult[] = [];
@@ -95,8 +102,10 @@ export function planLoad(task: string, opts?: RuntimeOptions): LoadPlan {
     (e) => e.priority === "manual" || !matchedIds.has(e.id)
   );
 
-  const preloadTokens = preload.reduce((sum, m) => sum + m.entry.tokens_est, 0);
-  const onDemandTokens = onDemand.reduce((sum, m) => sum + m.entry.tokens_est, 0);
+  const safeTokens = (n: number): number =>
+    typeof n === "number" && Number.isFinite(n) && n >= 0 ? n : 0;
+  const preloadTokens = preload.reduce((sum, m) => sum + safeTokens(m.entry.tokens_est), 0);
+  const onDemandTokens = onDemand.reduce((sum, m) => sum + safeTokens(m.entry.tokens_est), 0);
 
   return {
     preload,
@@ -106,6 +115,7 @@ export function planLoad(task: string, opts?: RuntimeOptions): LoadPlan {
     budget: merged.budget,
     conflicts: merged.conflicts,
     layerNames: layers.map((l) => l.name),
+    searched,
     preloadTokens,
     onDemandTokens,
   };

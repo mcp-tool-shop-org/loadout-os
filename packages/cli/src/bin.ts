@@ -112,7 +112,15 @@ function applyDoctorOverrides(
   }
 }
 
-export async function dispatchAsync(args: string[]): Promise<void> {
+export interface DispatchAsyncOptions {
+  /** Optional stdin override for in-process testing of hook subcommands. */
+  stdin?: string;
+}
+
+export async function dispatchAsync(
+  args: string[],
+  opts?: DispatchAsyncOptions,
+): Promise<void> {
   const action: CliAction = resolveCliAction(args);
 
   switch (action.kind) {
@@ -128,7 +136,7 @@ export async function dispatchAsync(args: string[]): Promise<void> {
     }
 
     case "hook-pre-tool": {
-      const stdinRaw = readStdinFast();
+      const stdinRaw = opts?.stdin ?? readStdinFast();
       if (await tryPreToolReadOnlyFastPath(stdinRaw, action)) {
         return;
       }
@@ -150,10 +158,11 @@ export async function dispatchAsync(args: string[]): Promise<void> {
     }
 
     case "hook-post-write": {
-      const stdinRaw = readStdinFast();
+      const stdinRaw = opts?.stdin ?? readStdinFast();
       const postOpts = {
         project: action.project,
         store: action.store,
+        profilesPath: action.profilesPath,
         filePath: action.filePath,
         stdinJson: stdinRaw,
         fixSummaries: action.fixSummaries,
@@ -185,12 +194,13 @@ export async function dispatchAsync(args: string[]): Promise<void> {
     }
 
     case "hook-session-start": {
-      const stdinRaw = readStdinFast();
+      const stdinRaw = opts?.stdin ?? readStdinFast();
       const { payloadCwd, isPromptSubmitPayload } = parseSessionStartStdin(stdinRaw);
       const userPromptSubmit = action.userPromptSubmitFlag || isPromptSubmitPayload;
       const ssOpts = {
         project: action.project,
         store: action.store,
+        profilesPath: action.profilesPath,
         cwd: payloadCwd,
         userPromptSubmit,
         preCompact: action.preCompact,

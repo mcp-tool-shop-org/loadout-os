@@ -27,6 +27,8 @@ export interface SessionStartOptions {
   project?: string;
   /** Explicit memory store directory containing `MEMORY.md` and topic files. */
   store?: string;
+  /** Override path to `profiles.json` for external store trust lookup. */
+  profilesPath?: string;
   /** Working directory fallback (e.g. from stdin hook payload `cwd`). */
   cwd?: string;
   /** When true, emit only staleness/health warnings (for UserPromptSubmit). */
@@ -56,6 +58,8 @@ export interface PostWriteOptions {
   project?: string;
   /** Explicit memory store directory (optional when project index has `source`). */
   store?: string;
+  /** Override path to `profiles.json` for external store trust lookup. */
+  profilesPath?: string;
   /** Edited file path (from PostToolUse stdin payload or `--file`). */
   filePath?: string;
   /** Working directory from PostToolUse stdin payload. */
@@ -621,6 +625,114 @@ function listIndexBackupCandidates(indexPath: string): string[] {
 }
 
 /**
+ * Normalize a path prefix for `profiles.json` matching (case-folded, forward-slashed,
+ * trailing slashes stripped).
+ */
+function normalizeProfilePrefix(rawPath: string): string {
+  let norm = normalizeHookPath(rawPath);
+  while (norm.endsWith("/")) norm = norm.slice(0, -1);
+  return norm.toLowerCase();
+}
+
+/**
+ * Look up user-configured external store roots for `projectRoot` from the global
+ * `~/.ai-loadout/profiles.json` (or `profilesPath` / `AI_LOADOUT_PROFILES_PATH`).
+ * Mirrors `apps/hook/loadout-hook.mjs` and `loadProfileConfig` (`profiles.<prefix>`
+ * including `worktrees` and `prefixes` aliases, plus `projectStores` fallback)
+ * without importing `pretool.ts` or `refresh.ts` (945693ea).
+ */
+export function resolveTrustedProjectStores(
+  projectRoot: string,
+  profilesPath?: string,
+): string[] {
+  const explicitPath = profilesPath?.trim();
+  const envPath = process.env.AI_LOADOUT_PROFILES_PATH?.trim();
+  const profilesFile = explicitPath
+    ? resolve(explicitPath)
+    : envPath
+      ? resolve(envPath)
+      : join(homedir(), ".ai-loadout", "profiles.json");
+  if (!existsSync(profilesFile)) return [];
+
+  try {
+    const parsed = JSON.parse(fs.readFileSync(profilesFile, "utf-8")) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return [];
+
+    const normProj = normalizeProfilePrefix(projectRoot);
+    const normCanonProj = normalizeProfilePrefix(resolveCanonicalPath(projectRoot));
+    const matchesPrefix = (rawPrefix: unknown): number => {
+      if (typeof rawPrefix !== "string" || !rawPrefix.trim()) return -1;
+      const normPrefix = normalizeProfilePrefix(rawPrefix);
+      if (!normPrefix) return -1;
+      const hit =
+        normProj === normPrefix ||
+        normProj.startsWith(normPrefix + "/") ||
+        normCanonProj === normPrefix ||
+        normCanonProj.startsWith(normPrefix + "/");
+      return hit ? normPrefix.length : -1;
+    };
+
+    let bestLen = -1;
+    let bestStores: string[] = [];
+
+    const profilesObj = parsed.profiles;
+    if (profilesObj && typeof profilesObj === "object" && !Array.isArray(profilesObj)) {
+      for (const [prefix, val] of Object.entries(profilesObj as Record<string, unknown>)) {
+        if (!val || typeof val !== "object" || Array.isArray(val)) continue;
+        const rec = val as Record<string, unknown>;
+        const entryStores: string[] = [];
+        if (typeof rec.store === "string" && rec.store.trim()) {
+          entryStores.push(rec.store.trim());
+        }
+        if (Array.isArray(rec.stores)) {
+          for (const st of rec.stores) {
+            if (typeof st === "string" && st.trim()) entryStores.push(st.trim());
+          }
+        }
+        if (entryStores.length === 0) continue;
+
+        const candidatePrefixes: unknown[] = [prefix];
+        if (Array.isArray(rec.worktrees)) candidatePrefixes.push(...rec.worktrees);
+        if (Array.isArray(rec.prefixes)) candidatePrefixes.push(...rec.prefixes);
+
+        let entryBest = -1;
+        for (const pfx of candidatePrefixes) {
+          const len = matchesPrefix(pfx);
+          if (len > entryBest) entryBest = len;
+        }
+        if (entryBest > bestLen) {
+          bestLen = entryBest;
+          bestStores = entryStores;
+        }
+      }
+    }
+
+    const projectStoresObj = parsed.projectStores;
+    if (
+      bestStores.length === 0 &&
+      projectStoresObj &&
+      typeof projectStoresObj === "object" &&
+      !Array.isArray(projectStoresObj)
+    ) {
+      for (const [rawPrefix, storeDir] of Object.entries(
+        projectStoresObj as Record<string, unknown>,
+      )) {
+        if (typeof storeDir !== "string" || !storeDir.trim()) continue;
+        const len = matchesPrefix(rawPrefix);
+        if (len > bestLen) {
+          bestLen = len;
+          bestStores = [storeDir.trim()];
+        }
+      }
+    }
+
+    return Array.from(new Set(bestStores.map((s) => resolveCanonicalPath(s))));
+  } catch {
+    return [];
+  }
+}
+
+/**
  * Resolve whether a `PostToolUse` edit falls inside an authorized memory store
  * without importing `refresh.ts` or `@mcptoolshop/claude-memories`.
  *
@@ -668,6 +780,8 @@ export function resolvePostWriteContext(opts: PostWriteOptions = {}): ResolvedPo
     }
     if (!storeDir) {
       const canonicalProjectRoot = resolveCanonicalPath(projectRoot);
+      const trustedStores = resolveTrustedProjectStores(projectRoot, opts.profilesPath);
+      const allowedStoreRoots = [canonicalProjectRoot, ...trustedStores];
       let primaryParseFailed = false;
       let parseReason = "invalid JSON";
 
@@ -679,7 +793,7 @@ export function resolvePostWriteContext(opts: PostWriteOptions = {}): ResolvedPo
           parseReason = "not a JSON object";
         } else if (typeof parsed.source === "string" && parsed.source.trim()) {
           const candidateStore = dirname(normalizeHookPath(parsed.source.trim(), projectRoot));
-          if (isCanonicalPathInsideRoots(candidateStore, [canonicalProjectRoot], projectRoot)) {
+          if (isCanonicalPathInsideRoots(candidateStore, allowedStoreRoots, projectRoot)) {
             storeDir = candidateStore;
           }
         }
@@ -690,7 +804,7 @@ export function resolvePostWriteContext(opts: PostWriteOptions = {}): ResolvedPo
 
       if (primaryParseFailed) {
         // #16c / b741ab02: scan default .bak and sibling hashed .<hash>.bak backups.
-        // Prefer an in-project backup whose store contains resolvedEditedPath.
+        // Prefer an authorized backup whose store contains resolvedEditedPath.
         let fallbackStore: string | null = null;
         let matchingStore: string | null = null;
 
@@ -707,7 +821,7 @@ export function resolvePostWriteContext(opts: PostWriteOptions = {}): ResolvedPo
               continue;
             }
             const candidateStore = dirname(normalizeHookPath(parsedBak.source.trim(), projectRoot));
-            if (!isCanonicalPathInsideRoots(candidateStore, [canonicalProjectRoot], projectRoot)) {
+            if (!isCanonicalPathInsideRoots(candidateStore, allowedStoreRoots, projectRoot)) {
               continue;
             }
             if (!fallbackStore) {
@@ -781,12 +895,13 @@ export function runUserPromptSubmitFast(opts: SessionStartOptions = {}): Session
   const discovered = discoverProjectIndex(opts);
   const loadedIndex = loadContainedProjectIndex(discovered, warnings);
 
-  const allowedRoots: string[] = [discovered.canonicalBaseDir];
+  const trustedStores = resolveTrustedProjectStores(discovered.indexBaseDir, opts.profilesPath);
+  const allowedRoots: string[] = [discovered.canonicalBaseDir, ...trustedStores];
   if (opts.store) {
     allowedRoots.push(resolveCanonicalPath(opts.store));
   }
 
-  // Warn if loadedIndex.source escapes project root when --store was not explicitly passed
+  // Warn if loadedIndex.source escapes project root (and trusted profile stores) when --store was not explicitly passed
   if (!opts.store && loadedIndex && loadedIndex.source !== undefined) {
     if (typeof loadedIndex.source !== "string" || !loadedIndex.source.trim()) {
       warnings.push(
@@ -794,7 +909,7 @@ export function runUserPromptSubmitFast(opts: SessionStartOptions = {}): Session
       );
     } else {
       const derivedStore = dirname(normalizeHookPath(loadedIndex.source, discovered.indexBaseDir));
-      if (!isCanonicalPathInsideRoots(derivedStore, [discovered.canonicalBaseDir], discovered.indexBaseDir)) {
+      if (!isCanonicalPathInsideRoots(derivedStore, allowedRoots, discovered.indexBaseDir)) {
         const safeSource = sanitizeWarningField(loadedIndex.source);
         warnings.push(
           `[loadout-os] WARNING: ignoring external index source outside project root: ${safeSource} (pass --store to allow an external store).`,

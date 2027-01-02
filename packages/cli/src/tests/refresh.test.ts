@@ -1808,3 +1808,49 @@ test("a7f54cad: refresh --project refuses to silently overwrite a lazy rules ind
   }
 });
 
+test("945693ea: resolveStoreForProject and runRefresh resolve external stores for worktrees and prefix aliases", () => {
+  const sb = makeRefreshSandbox({ valid: true });
+  try {
+    const mainRepo = join(sb.dir, "main-repo");
+    const wtDir = join(sb.dir, "worktrees", "wt-1");
+    const pfxDir = join(sb.dir, "aliases", "pfx-1");
+    const storesOnlyWt = join(sb.dir, "worktrees", "wt-stores-array");
+    mkdirSync(mainRepo, { recursive: true });
+    mkdirSync(wtDir, { recursive: true });
+    mkdirSync(pfxDir, { recursive: true });
+    mkdirSync(storesOnlyWt, { recursive: true });
+
+    const profilesPath = join(sb.dir, "profiles.json");
+    writeFileSync(
+      profilesPath,
+      JSON.stringify({
+        profiles: {
+          [mainRepo]: {
+            profile: "default",
+            store: sb.storeDir,
+            worktrees: [wtDir],
+            prefixes: [pfxDir],
+          },
+          [join(sb.dir, "other-main")]: {
+            profile: "alt",
+            stores: [sb.storeDir],
+            worktrees: [storesOnlyWt],
+          },
+        },
+      }),
+      "utf-8",
+    );
+
+    assert.equal(refreshMod.resolveStoreForProject(wtDir, profilesPath), resolve(sb.storeDir));
+    assert.equal(refreshMod.resolveStoreForProject(pfxDir, profilesPath), resolve(sb.storeDir));
+    assert.equal(refreshMod.resolveStoreForProject(storesOnlyWt, profilesPath), resolve(sb.storeDir));
+
+    const res = runRefresh({ project: wtDir, profilesPath });
+    assert.equal(res.wrote, true);
+    assert.equal(resolve(res.store), resolve(sb.storeDir));
+    assert.ok(existsSync(projectDest(wtDir)));
+  } finally {
+    sb.cleanup();
+  }
+});
+

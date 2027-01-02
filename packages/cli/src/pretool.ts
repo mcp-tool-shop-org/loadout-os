@@ -671,6 +671,7 @@ export function loadProfileConfig(
         }
         const profileName = val.profile.trim();
         profiles[prefix] = profileName;
+        const entryPrefixes: string[] = [prefix];
 
         if (val.worktrees !== undefined) {
           for (const pfx of readSoftStringArray(
@@ -679,6 +680,7 @@ export function loadProfileConfig(
             warn,
           ).items) {
             profiles[pfx] = profileName;
+            entryPrefixes.push(pfx);
           }
         }
         if (val.prefixes !== undefined) {
@@ -688,6 +690,7 @@ export function loadProfileConfig(
             warn,
           ).items) {
             profiles[pfx] = profileName;
+            entryPrefixes.push(pfx);
           }
         }
 
@@ -707,7 +710,9 @@ export function loadProfileConfig(
             const st = val.store.trim();
             storePaths.push(st);
             if (!profileStores[profileName]) profileStores[profileName] = st;
-            projectStores[prefix] = st;
+            for (const pfx of entryPrefixes) {
+              projectStores[pfx] = st;
+            }
           }
         }
 
@@ -719,7 +724,9 @@ export function loadProfileConfig(
           ).items) {
             storePaths.push(st);
             if (!profileStores[profileName]) profileStores[profileName] = st;
-            if (!projectStores[prefix]) projectStores[prefix] = st;
+            for (const pfx of entryPrefixes) {
+              if (!projectStores[pfx]) projectStores[pfx] = st;
+            }
           }
         }
       }

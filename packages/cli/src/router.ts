@@ -219,6 +219,7 @@ export interface HookPostWriteAction {
   kind: "hook-post-write";
   project?: string;
   store?: string;
+  profilesPath?: string;
   filePath?: string;
   fixSummaries: boolean;
   snapshotRepo?: string;
@@ -231,6 +232,7 @@ export interface HookSessionStartAction {
   preCompact: boolean;
   project?: string;
   store?: string;
+  profilesPath?: string;
   maxLines?: number;
   maxBytes?: number;
   staleAfterMin?: number;
@@ -334,6 +336,7 @@ function resolveHookAction(args: string[]): CliAction {
         kind: "hook-post-write",
         project: flagValue(rest, "project"),
         store: flagValue(rest, "store"),
+        profilesPath: flagValue(rest, "profiles"),
         filePath: flagValue(rest, "file"),
         fixSummaries: hasFlag(rest, "fix"),
         snapshotRepo: flagValue(rest, "snapshot-repo"),
@@ -355,6 +358,7 @@ function resolveHookAction(args: string[]): CliAction {
         preCompact: sub === "pre-compact",
         project: flagValue(rest, "project"),
         store: flagValue(rest, "store"),
+        profilesPath: flagValue(rest, "profiles"),
         maxLines: Number.isFinite(maxLines) ? maxLines : undefined,
         maxBytes: Number.isFinite(maxBytes) ? maxBytes : undefined,
         staleAfterMin: Number.isFinite(staleAfterMin) ? staleAfterMin : undefined,
