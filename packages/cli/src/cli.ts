@@ -81,10 +81,11 @@ function applyDoctorOverrides(paths: DoctorPaths, action: DoctorAction): void {
 }
 
 /**
- * Pure synchronous dispatcher: routes argv (minus node/script) via `resolveCliAction`.
+ * Pure dispatcher: routes argv (minus node/script) via `resolveCliAction`.
  * Exported so SDK callers and tests can drive routing without spawning a process.
+ * Returns a Promise only for async subcommands (`rules split`).
  */
-export function dispatch(args: string[]): void {
+export function dispatch(args: string[]): void | Promise<void> {
   const action: CliAction = resolveCliAction(args);
 
   switch (action.kind) {
@@ -280,7 +281,10 @@ export function dispatch(args: string[]): void {
 
 if (isCanonicalEntrypoint(import.meta.url)) {
   try {
-    dispatch(process.argv.slice(2));
+    const result = dispatch(process.argv.slice(2));
+    if (result) {
+      result.catch(handleEntrypointError);
+    }
   } catch (err) {
     handleEntrypointError(err);
   }

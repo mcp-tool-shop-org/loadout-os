@@ -26,10 +26,16 @@ import { homedir } from "node:os";
 
 import {
   analyzeMemoryMd,
+  classifySubindexFromMetadata,
   detectSubindex,
-  generateIndex as generateMemoryIndex,
+  nameToId,
   parseMemoryMd,
+  resolveStoreIdSource,
+  snapshotFileKey,
+  snapshotRefKey,
   validateMemory,
+  type MemoryAnalysis,
+  type MemoryFileSnapshot,
 } from "@mcptoolshop/claude-memories";
 import {
   parseFrontmatter,
@@ -329,6 +335,7 @@ export function runDoctor(paths: DoctorPaths): DoctorResult {
   }
 
   // (a) store MEMORY.md validates (0 errors)
+  let effectiveStoreAnalysis: MemoryAnalysis | undefined;
   if (!effectiveStore) {
     checks.push({
       id: "store-validates",
@@ -350,6 +357,7 @@ export function runDoctor(paths: DoctorPaths): DoctorResult {
     } else {
       try {
         const analysis = analyzeMemoryMd(memoryMd);
+        effectiveStoreAnalysis = analysis;
         const issues = validateMemory(analysis);
         const errors = issues.filter((i) => i.severity === "error").length;
         const warnings = issues.filter((i) => i.severity === "warning").length;
@@ -376,7 +384,8 @@ export function runDoctor(paths: DoctorPaths): DoctorResult {
         }
 
         // (a2) MEMORY.md size vs 60% of Claude Code's 24.4 KB read limit & sub-index entry counts
-        const memoryMdRaw = readFileSync(memoryMd, "utf-8");
+        const memoryMdRaw =
+          analysis.snapshot?.memoryContent ?? readFileSync(memoryMd, "utf-8");
         const memoryMdBytes = Buffer.byteLength(memoryMdRaw, "utf-8");
         const { memoryWarnBytes, subindexWarnEntries } = resolveScaleThresholds(
           paths,
@@ -402,7 +411,8 @@ export function runDoctor(paths: DoctorPaths): DoctorResult {
           });
         }
 
-        // Gather sub-index entry counts from analysis and any sub-index files in the store directory
+        // Gather sub-index entry counts from analysis and any unreferenced sub-index files in the store directory.
+        // Skip files already classified in analysis.snapshot.files so regular topic files are never re-read (c33d10f1).
         const subindexCounts = new Map<string, number>();
         if (analysis.subindexEntryCounts) {
           for (const [subFile, count] of Object.entries(
@@ -411,12 +421,20 @@ export function runDoctor(paths: DoctorPaths): DoctorResult {
             subindexCounts.set(subFile, count);
           }
         }
+        const snapshotFiles = analysis.snapshot?.files;
         if (existsSync(effectiveStore)) {
           try {
             for (const entry of readdirSync(effectiveStore)) {
               if (extname(entry) !== ".md" || entry === "MEMORY.md") continue;
               if (subindexCounts.has(entry)) continue;
               const fullPath = join(effectiveStore, entry);
+              const cachedSnap = snapshotFiles?.[snapshotFileKey(fullPath)];
+              if (cachedSnap) {
+                if (cachedSnap.isSubindex) {
+                  subindexCounts.set(entry, parseMemoryMd(cachedSnap.content).refs.length);
+                }
+                continue;
+              }
               try {
                 if (!statSync(fullPath).isFile()) continue;
                 const subRaw = readFileSync(fullPath, "utf-8");
@@ -707,8 +725,60 @@ export function runDoctor(paths: DoctorPaths): DoctorResult {
   // ── Part 4.2: Triad checks (memory, skill, pre-tool hook) ─────
   const rules = paths.rules ?? PRETOOL_RULES;
 
-  // (i) triad-memories: every rule with a configured memory id names an id that exists in the profile's store/index
+  // (i) triad-memories: every rule with a configured memory id names an id that exists in the profile's store/index.
+  // Cache resolved IDs per canonical storeDir and reuse effectiveStoreAnalysis to avoid redundant
+  // store re-reads and duplicate full index builds across profiles (c33d10f1).
+  const storeMemoryIdsCache = new Map<string, Set<string>>();
+  const effectiveStoreKey = effectiveStore ? snapshotFileKey(effectiveStore) : "";
+
+  const collectIdsFromAnalysis = (analysis: MemoryAnalysis, memFile: string): Set<string> => {
+    const ids = new Set<string>();
+    const snap = analysis.snapshot;
+    const idSrcGlobal = resolveStoreIdSource(memFile, { projectMode: false }, undefined, snap);
+    const idSrcProject = resolveStoreIdSource(memFile, { projectMode: true }, undefined, snap);
+    const acceptTitle = idSrcGlobal === "title" || idSrcProject === "title";
+    const acceptName = idSrcGlobal === "name" || idSrcProject === "name";
+    const seenPaths = new Set<string>();
+
+    for (const ref of analysis.refs) {
+      let fileSnap: MemoryFileSnapshot | undefined;
+      if (snap) {
+        const mappedKey =
+          snap.refToFileKey[snapshotRefKey(ref.path, ref.subindexPath)] ??
+          snap.refToFileKey[ref.path];
+        if (mappedKey) fileSnap = snap.files[mappedKey];
+      }
+      if (!fileSnap) continue;
+      const pathKey = snapshotFileKey(fileSnap.resolvedPath);
+      if (seenPaths.has(pathKey)) continue;
+      seenPaths.add(pathKey);
+      if (classifySubindexFromMetadata(ref.path, fileSnap.metadata).isSubindex) continue;
+
+      if (fileSnap.frontmatter) {
+        if (fileSnap.explicitId) {
+          ids.add(fileSnap.explicitId);
+        } else {
+          if (acceptTitle) {
+            const id = nameToId(ref.name) || fileSnap.frontmatter.id;
+            if (id) ids.add(id);
+          }
+          if (acceptName && fileSnap.frontmatter.id) {
+            ids.add(fileSnap.frontmatter.id);
+          }
+        }
+      } else {
+        const id = nameToId(ref.name);
+        if (id) ids.add(id);
+      }
+    }
+    return ids;
+  };
+
   const loadStoreMemoryIds = (storeDir: string): Set<string> => {
+    const storeKey = snapshotFileKey(storeDir);
+    const cached = storeMemoryIdsCache.get(storeKey);
+    if (cached) return cached;
+
     const ids = new Set<string>();
     const storeIndexFile = join(storeDir, "index.json");
     if (existsSync(storeIndexFile)) {
@@ -722,16 +792,18 @@ export function runDoctor(paths: DoctorPaths): DoctorResult {
     const memFile = join(storeDir, "MEMORY.md");
     if (ids.size === 0 && existsSync(memFile)) {
       try {
-        const analysis = analyzeMemoryMd(memFile);
-        for (const pm of [false, true]) {
-          for (const e of generateMemoryIndex(analysis, { projectMode: pm }).entries) {
-            if (e && typeof e.id === "string") ids.add(e.id);
-          }
+        const analysis =
+          effectiveStoreAnalysis && storeKey === effectiveStoreKey
+            ? effectiveStoreAnalysis
+            : analyzeMemoryMd(memFile, { skipOrphanScan: true });
+        for (const id of collectIdsFromAnalysis(analysis, memFile)) {
+          ids.add(id);
         }
       } catch {
         /* ignore malformed store here; store-validates reports it */
       }
     }
+    storeMemoryIdsCache.set(storeKey, ids);
     return ids;
   };
 

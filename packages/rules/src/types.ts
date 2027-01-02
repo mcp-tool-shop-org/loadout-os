@@ -30,6 +30,8 @@ import type { LoadoutEntry, LoadoutIndex } from "@mcptoolshop/ai-loadout";
 export type RuleEntry = LoadoutEntry;
 export interface RuleIndex extends LoadoutIndex {
   lazyLoad?: boolean;
+  source_kind?: "rules" | "memories";
+  source_store?: string;
 }
 
 // ── A section detected by the parser ───────────────────────────

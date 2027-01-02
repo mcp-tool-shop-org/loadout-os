@@ -11,18 +11,16 @@
  *    entry's priority differs.
  */
 
-import {
-  cpSync,
-  existsSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import type { LoadoutEntry, Priority } from "@mcptoolshop/ai-loadout";
-import { analyzeMemoryMd, detectSubindex } from "./analyze.js";
+import {
+  analyzeMemoryMd,
+  classifySubindexFromMetadata,
+  detectSubindex,
+  snapshotFileKey,
+  snapshotRefKey,
+} from "./analyze.js";
 import { generateIndex, hasExplicitPriority } from "./index-gen.js";
 import { parseMemoryMd } from "./parser.js";
 import {
@@ -31,7 +29,7 @@ import {
   resolveRefPathInStore,
   writeAtomicInStore,
 } from "./paths.js";
-import type { IdSource, MemoryRef } from "./types.js";
+import type { IdSource, MemoryFileSnapshot, MemoryRef } from "./types.js";
 
 const VALID_PRIORITIES = new Set<string>(["core", "domain", "manual"]);
 
@@ -708,10 +706,12 @@ export function splitMemoryStore(
     assertContainedWriteTarget(absMemoryMd, storeDir);
   }
 
-  // 1. Baseline analysis + index before splitting
-  const beforeMemoryMdRaw = readFileSync(absMemoryMd, "utf-8");
-  const beforeMemoryMdBytes = Buffer.byteLength(beforeMemoryMdRaw, "utf-8");
+  // 1. Baseline analysis + index before splitting (single-pass snapshot read)
   const beforeAnalysis = analyzeMemoryMd(absMemoryMd);
+  const beforeSnapshot = beforeAnalysis.snapshot;
+  const beforeMemoryMdRaw =
+    beforeSnapshot?.memoryContent ?? readFileSync(absMemoryMd, "utf-8");
+  const beforeMemoryMdBytes = Buffer.byteLength(beforeMemoryMdRaw, "utf-8");
   const beforeIndex = generateIndex(beforeAnalysis, {
     idSource: opts.idSource,
     projectMode: opts.projectMode,
@@ -739,19 +739,46 @@ export function splitMemoryStore(
     return "";
   };
 
+  // Resolve each top-level ref once using the single-pass snapshot captured by
+  // analyzeMemoryMd, avoiding repeated disk reads and frontmatter re-parses (dc6f7f2b).
+  const lookupTopRef = (
+    ref: MemoryRef,
+  ): { resolved: string; snap?: MemoryFileSnapshot; content: string; isSubindex: boolean } | null => {
+    if (beforeSnapshot) {
+      const mappedKey =
+        beforeSnapshot.refToFileKey[snapshotRefKey(ref.path)] ??
+        beforeSnapshot.refToFileKey[ref.path];
+      if (mappedKey && beforeSnapshot.files[mappedKey]) {
+        const snap = beforeSnapshot.files[mappedKey]!;
+        return {
+          resolved: snap.resolvedPath,
+          snap,
+          content: snap.content,
+          isSubindex: classifySubindexFromMetadata(ref.path, snap.metadata).isSubindex,
+        };
+      }
+    }
+    const resolved = resolveRefPathInStore(ref.path, canonicalStoreRoot, storeDir, parentDir);
+    if (!resolved || !existsSync(resolved)) return null;
+    try {
+      const content = readFileSync(resolved, "utf-8");
+      return {
+        resolved,
+        content,
+        isSubindex: detectSubindex(ref.path, content).isSubindex,
+      };
+    } catch {
+      return null;
+    }
+  };
+
   // Track existing sub-index links in MEMORY.md so we never move a sub-index bullet
   // or insert duplicate links to an already-linked sub-index.
+  const resolvedTopRefs = topRefs.map((ref) => ({ ref, info: lookupTopRef(ref) }));
   const existingSubindexLinks = new Set<string>();
-  for (const ref of topRefs) {
-    const resolved = resolveRefPathInStore(ref.path, canonicalStoreRoot, storeDir, parentDir);
-    if (!resolved || !existsSync(resolved)) continue;
-    try {
-      const refContent = readFileSync(resolved, "utf-8");
-      if (detectSubindex(ref.path, refContent).isSubindex) {
-        existingSubindexLinks.add(basename(resolved).toLowerCase());
-      }
-    } catch {
-      // ignore
+  for (const { info } of resolvedTopRefs) {
+    if (info && info.isSubindex) {
+      existingSubindexLinks.add(basename(info.resolved).toLowerCase());
     }
   }
 
@@ -775,24 +802,15 @@ export function splitMemoryStore(
   // same file in root MEMORY.md move together cleanly.
   const decisionByResolved = new Map<string, SplitRule | null>();
 
-  for (const ref of topRefs) {
-    const resolved = resolveRefPathInStore(ref.path, canonicalStoreRoot, storeDir, parentDir);
-    if (!resolved || !existsSync(resolved)) {
+  for (const { ref, info } of resolvedTopRefs) {
+    if (!info) {
       keptInRootCount++;
       continue;
     }
-
-    let topicContent = "";
-    try {
-      topicContent = readFileSync(resolved, "utf-8");
-    } catch {
-      keptInRootCount++;
+    if (info.isSubindex) {
       continue;
     }
-
-    if (detectSubindex(ref.path, topicContent).isSubindex) {
-      continue;
-    }
+    const { resolved, snap, content: topicContent } = info;
 
     const relPath = relative(storeDir, resolved).replace(/\\/g, "/");
     const entry =
@@ -863,7 +881,8 @@ export function splitMemoryStore(
     if (entry) {
       bucket.movedEntries.push(entry);
     }
-    if (!hasExplicitPriority(topicContent) && (entry?.priority ?? "domain") === "domain") {
+    const explicitPrio = snap ? snap.explicitPriority !== undefined : hasExplicitPriority(topicContent);
+    if (!explicitPrio && (entry?.priority ?? "domain") === "domain") {
       bucket.movedHasImplicitDomainPriority = true;
     }
   }
@@ -878,7 +897,9 @@ export function splitMemoryStore(
     let subContent: string;
 
     if (existed) {
-      const existingRaw = readFileSync(subAbs, "utf-8");
+      const existingRaw =
+        beforeSnapshot?.files[snapshotFileKey(subAbs)]?.content ??
+        readFileSync(subAbs, "utf-8");
       const existingRefs = parseMemoryMd(existingRaw).refs;
       const existingPaths = new Set(
         existingRefs.map((r) => basename(r.path).toLowerCase()),
@@ -969,55 +990,54 @@ export function splitMemoryStore(
     proposed = opts._transformProposed(proposed);
   }
 
-  // 5. Prove entry count and per-entry priority are unchanged in an isolated temp dir
-  const verifyRoot = mkdtempSync(join(tmpdir(), "loadout-split-verify-"));
-  let afterEntryCount = 0;
-  try {
-    const verifyStoreDir = join(verifyRoot, basename(storeDir) || "store");
-    cpSync(storeDir, verifyStoreDir, { recursive: true });
-    const verifyMemoryMd = join(verifyStoreDir, basename(absMemoryMd));
-    writeFileSync(verifyMemoryMd, proposed.memoryMdContent, "utf-8");
-    for (const [subFile, content] of proposed.subindexContents) {
-      writeFileSync(join(verifyStoreDir, subFile), content, "utf-8");
-    }
+  // 5. Prove entry count and per-entry priority are unchanged in-memory via
+  // virtual file overrides + preloaded topic snapshots (zero temp-dir copy or
+  // topic re-reads — dc6f7f2b).
+  const virtualFiles: Record<string, string> = {
+    [snapshotFileKey(absMemoryMd)]: proposed.memoryMdContent,
+  };
+  for (const [subFile, content] of proposed.subindexContents) {
+    virtualFiles[snapshotFileKey(join(storeDir, subFile))] = content;
+  }
 
-    const afterAnalysis = analyzeMemoryMd(verifyMemoryMd);
-    const afterIndex = generateIndex(afterAnalysis, {
-      idSource: opts.idSource,
-      projectMode: opts.projectMode,
-    });
-    afterEntryCount = afterIndex.entries.length;
+  const afterAnalysis = analyzeMemoryMd(absMemoryMd, {
+    preloadedTopics: beforeSnapshot?.files,
+    virtualFiles,
+    skipOrphanScan: true,
+  });
+  const afterIndex = generateIndex(afterAnalysis, {
+    idSource: opts.idSource,
+    projectMode: opts.projectMode,
+  });
+  const afterEntryCount = afterIndex.entries.length;
 
-    if (afterEntryCount !== beforeEntryCount) {
+  if (afterEntryCount !== beforeEntryCount) {
+    throw new SplitError(
+      "ENTRY_COUNT_MISMATCH",
+      `Refusing split: entry count changed from ${beforeEntryCount} to ${afterEntryCount}`,
+      "Every root entry must be preserved in either MEMORY.md or a linked sub-index",
+    );
+  }
+
+  const afterById = new Map<string, LoadoutEntry>(
+    afterIndex.entries.map((e) => [e.id, e]),
+  );
+  for (const [id, beforeEntry] of beforeById) {
+    const afterEntry = afterById.get(id);
+    if (!afterEntry) {
       throw new SplitError(
-        "ENTRY_COUNT_MISMATCH",
-        `Refusing split: entry count changed from ${beforeEntryCount} to ${afterEntryCount}`,
-        "Every root entry must be preserved in either MEMORY.md or a linked sub-index",
+        "ENTRY_MISSING_AFTER_SPLIT",
+        `Refusing split: entry "${id}" (${beforeEntry.path}) is missing after split`,
+        "Ensure all entries remain reachable from MEMORY.md or a linked sub-index",
       );
     }
-
-    const afterById = new Map<string, LoadoutEntry>(
-      afterIndex.entries.map((e) => [e.id, e]),
-    );
-    for (const [id, beforeEntry] of beforeById) {
-      const afterEntry = afterById.get(id);
-      if (!afterEntry) {
-        throw new SplitError(
-          "ENTRY_MISSING_AFTER_SPLIT",
-          `Refusing split: entry "${id}" (${beforeEntry.path}) is missing after split`,
-          "Ensure all entries remain reachable from MEMORY.md or a linked sub-index",
-        );
-      }
-      if (afterEntry.priority !== beforeEntry.priority) {
-        throw new SplitError(
-          "PRIORITY_MISMATCH",
-          `Refusing split: entry "${id}" priority changed from "${beforeEntry.priority}" to "${afterEntry.priority}"`,
-          "Sub-index defaultPriority must not alter existing entry priorities",
-        );
-      }
+    if (afterEntry.priority !== beforeEntry.priority) {
+      throw new SplitError(
+        "PRIORITY_MISMATCH",
+        `Refusing split: entry "${id}" priority changed from "${beforeEntry.priority}" to "${afterEntry.priority}"`,
+        "Sub-index defaultPriority must not alter existing entry priorities",
+      );
     }
-  } finally {
-    rmSync(verifyRoot, { recursive: true, force: true });
   }
 
   const afterMemoryMdBytes = Buffer.byteLength(proposed.memoryMdContent, "utf-8");

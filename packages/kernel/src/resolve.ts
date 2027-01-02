@@ -16,7 +16,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { dirname, join, resolve as resolvePath } from "node:path";
 import { homedir } from "node:os";
 import type { LoadoutIndex, MergedIndex, Priority } from "./types.js";
-import { mergeIndexes } from "./merge.js";
+import { mergeIndexes, type MergeOptions } from "./merge.js";
 
 // ── Types ────────────────────────────────────────────────────────
 
@@ -58,6 +58,8 @@ export interface EntryDefinition {
   tokens: number;
   keywords: string[];
   path: string;
+  /** True when merge policy blocked this layer from overriding an earlier global rule. */
+  blocked?: boolean;
 }
 
 /** Explanation of how one entry was resolved across layers. */
@@ -67,6 +69,8 @@ export interface EntryExplanation {
   definitions: EntryDefinition[];       // every layer that defined this entry (in order)
   overrideChain: string[];              // layer names in override order
   isConflict: boolean;                  // defined in multiple layers
+  /** Layers whose override attempt was blocked by default global-layer protection. */
+  blockedLayers?: string[];
 }
 
 // ── Options ──────────────────────────────────────────────────────
@@ -183,8 +187,11 @@ export function discoverLayers(opts?: ResolveOptions): {
       try {
         const raw = readFileSync(path, "utf-8");
         const index = JSON.parse(raw) as LoadoutIndex;
-        if (!index || !Array.isArray(index.entries)) {
+        if (!index || typeof index !== "object" || Array.isArray(index) || !Array.isArray(index.entries)) {
           throw new Error("Index JSON is missing entries[] array");
+        }
+        if (index.entries.some((e) => !e || typeof e !== "object" || Array.isArray(e))) {
+          throw new Error("Index JSON contains null or non-object entries");
         }
         layers.push({ name, path, index });
       } catch (e) {
@@ -227,28 +234,57 @@ export function resolveLoadout(opts?: ResolveOptions): ResolvedLoadout {
 /**
  * Explain how a specific entry was resolved across layers.
  *
- * Shows every layer that defined it, the override chain, and the
- * winning version. This answers "why did this rule win?"
+ * Mirrors `mergeIndexes` policy exactly: protects `global`-defined IDs from
+ * `project`-layer overrides unless `opts.allowProjectOverrideGlobal === true`.
+ * Shows every layer that defined it, the override chain, blocked attempts, and
+ * the actual winning layer.
  */
 export function explainEntry(
   entryId: string,
-  layers: DiscoveredLayer[]
+  layers: DiscoveredLayer[],
+  opts?: MergeOptions,
 ): EntryExplanation | null {
+  const allowProjectOverrideGlobal = opts?.allowProjectOverrideGlobal === true;
   const definitions: EntryDefinition[] = [];
   const overrideChain: string[] = [];
+  const blockedLayers: string[] = [];
+  let finalLayer = "";
+  let hasGlobal = false;
 
   for (const layer of layers) {
-    const entry = layer.index.entries.find((e) => e.id === entryId);
-    if (entry) {
-      definitions.push({
-        layer: layer.name,
-        summary: entry.summary,
-        priority: entry.priority,
-        tokens: entry.tokens_est,
-        keywords: entry.keywords,
-        path: entry.path,
-      });
-      overrideChain.push(layer.name);
+    if (!layer?.index || !Array.isArray(layer.index.entries)) {
+      continue;
+    }
+    const entry = layer.index.entries.find(
+      (e) => e && typeof e === "object" && !Array.isArray(e) && e.id === entryId,
+    );
+    if (!entry) {
+      continue;
+    }
+
+    const isBlocked =
+      Boolean(finalLayer) &&
+      layer.name === "project" &&
+      !allowProjectOverrideGlobal &&
+      (finalLayer === "global" || hasGlobal);
+
+    definitions.push({
+      layer: layer.name,
+      summary: entry.summary,
+      priority: entry.priority,
+      tokens: entry.tokens_est,
+      keywords: Array.isArray(entry.keywords) ? entry.keywords : [],
+      path: entry.path,
+      ...(isBlocked ? { blocked: true } : {}),
+    });
+    overrideChain.push(layer.name);
+    if (layer.name === "global") {
+      hasGlobal = true;
+    }
+    if (isBlocked) {
+      blockedLayers.push(layer.name);
+    } else {
+      finalLayer = layer.name;
     }
   }
 
@@ -258,9 +294,10 @@ export function explainEntry(
 
   return {
     id: entryId,
-    finalLayer: overrideChain[overrideChain.length - 1],
+    finalLayer,
     definitions,
     overrideChain,
     isConflict: definitions.length > 1,
+    ...(blockedLayers.length > 0 ? { blockedLayers } : {}),
   };
 }

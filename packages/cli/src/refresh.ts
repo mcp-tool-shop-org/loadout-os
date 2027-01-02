@@ -845,6 +845,28 @@ export function extractIndexSourceStore(rawJson: string): string | null {
 }
 
 /**
+ * Detect whether a parsed index JSON payload was produced by `rules split`
+ * (either explicitly stamped `source_kind: "rules"` or a legacy lazy rules
+ * index carrying `lazyLoad: true` without memory-store provenance).
+ */
+export function isRulesIndexPayload(rawJson: string): boolean {
+  try {
+    const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
+    if (parsed.source_kind === "rules") return true;
+    const hasMemoryProvenance =
+      (typeof parsed.source_store === "string" && parsed.source_store.trim().length > 0) ||
+      (typeof parsed.source === "string" && parsed.source.trim().length > 0);
+    if (parsed.lazyLoad === true && !hasMemoryProvenance && Array.isArray(parsed.entries)) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Look up the memory store configured for `projectRoot` in `profiles.json`.
  */
 export function resolveStoreForProject(
@@ -952,9 +974,17 @@ export function runRefresh(opts: RefreshOptions): RefreshResult {
       );
     }
 
-    // ── precondition: check existing dest source_store against store ──
+    // ── precondition: check existing dest provenance against store ──
     if (existsSync(dest) && !opts.allowStoreChange) {
-      const existingDestStore = extractIndexSourceStore(readFileSync(dest, "utf-8"));
+      const existingRaw = readFileSync(dest, "utf-8");
+      const existingDestStore = extractIndexSourceStore(existingRaw);
+      if (isRulesIndexPayload(existingRaw)) {
+        throw new RefreshError(
+          "STORE_MISMATCH",
+          `Destination index (${dest}) is a lazy rules index${existingDestStore ? ` from "${existingDestStore}"` : ""}, not built from memory store "${store}". Refusing to overwrite it silently (pass --allow-store-change to override).`,
+          2,
+        );
+      }
       if (existingDestStore && !sameResolvedPath(existingDestStore, store)) {
         throw new RefreshError(
           "STORE_MISMATCH",

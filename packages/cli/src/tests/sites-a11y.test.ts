@@ -178,17 +178,20 @@ describe("sites-a11y: Starlight palettes, site configs, lockfile overrides, and 
       );
     });
 
-    it(`${siteDir}/package.json meets minimum @mcptoolshop/site-theme and security override floors`, () => {
+    it(`${siteDir}/package.json meets minimum @mcptoolshop/site-theme, Node engine, and security override floors`, () => {
       const pkg = JSON.parse(readFileSync(resolve(REPO_ROOT, siteDir, "package.json"), "utf-8")) as {
+        engines?: { node?: string };
         dependencies?: Record<string, string>;
         overrides?: Record<string, string>;
       };
+      assert.ok(pkg.engines?.node, `${siteDir} package.json missing engines.node`);
       assertSemverAtLeast(pkg.dependencies?.["@mcptoolshop/site-theme"], "2.4.1", `${siteDir} @mcptoolshop/site-theme`);
       assertSemverAtLeast(pkg.dependencies?.["astro"], "7.3.3", `${siteDir} astro`);
       assertSemverAtLeast(pkg.dependencies?.["@astrojs/starlight"], "0.42.1", `${siteDir} @astrojs/starlight`);
       assertSemverAtLeast(pkg.overrides?.["postcss-selector-parser"], "7.2.1", `${siteDir} postcss-selector-parser`);
       assertSemverAtLeast(pkg.overrides?.["css-what"], "8.1.0", `${siteDir} css-what`);
       assertSemverAtLeast(pkg.overrides?.["domutils"], "4.1.2", `${siteDir} domutils`);
+      assertSemverAtLeast(pkg.overrides?.["js-yaml"], "4.3.3", `${siteDir} js-yaml`);
       assertSemverAtLeast(pkg.overrides?.["semver"], "7.8.6", `${siteDir} semver`);
     });
   }
@@ -260,12 +263,19 @@ describe("sites-a11y: Starlight palettes, site configs, lockfile overrides, and 
     }
   });
 
-  it(".github/workflows/ci.yml audits root and all 4 sites while preserving Pages jobs", () => {
+  it(".github/workflows/ci.yml isolates npm audit, builds all 4 sites on PRs, and preserves Pages jobs", () => {
     const ci = readFileSync(resolve(REPO_ROOT, ".github/workflows/ci.yml"), "utf-8");
+    assert.match(ci, /^\s{2}audit:/m, "Expected isolated audit job in ci.yml");
+    const buildJob = ci.slice(ci.indexOf("  build-and-test:"), ci.indexOf("  codecov:"));
+    assert.doesNotMatch(buildJob, /npm audit/, "build-and-test job must not run blocking inline npm audit");
     assert.match(ci, /run:\s*npm audit --audit-level=moderate\s*$/m);
     for (const siteDir of SITES) {
       const escaped = siteDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       assert.match(ci, new RegExp(`run:\\s*npm audit --audit-level=moderate --prefix ${escaped}\\s*$`, "m"));
+    }
+    const sitePrJob = ci.slice(ci.indexOf("  build-site-pr:"), ci.indexOf("  build-pages:"));
+    for (const siteDir of SITES) {
+      assert.ok(sitePrJob.includes(siteDir), `build-site-pr must build nested site ${siteDir}`);
     }
     assert.match(ci, /^\s{2}build-pages:/m);
     assert.match(ci, /^\s{2}deploy-pages:/m);

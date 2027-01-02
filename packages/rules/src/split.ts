@@ -66,6 +66,7 @@ export function generateIndex(
   accepted: SplitProposal[],
   coreTokens: number,
   lazyLoad = false,
+  sourcePath?: string,
 ): RuleIndex {
   const entries: RuleEntry[] = accepted.map((p) => ({
     id: p.suggestedId,
@@ -91,9 +92,19 @@ export function generateIndex(
     avg_task_load_observed: null,
   };
 
+  const resolvedSource = sourcePath ? resolve(sourcePath) : undefined;
   return {
     version: "1.0.0",
     generated: new Date().toISOString(),
+    ...(resolvedSource
+      ? {
+          source: resolvedSource,
+          source_store: dirname(resolvedSource),
+          source_kind: "rules" as const,
+        }
+      : lazyLoad
+        ? { source_kind: "rules" as const }
+        : {}),
     entries,
     budget,
     ...(lazyLoad ? { lazyLoad: true } : {}),
@@ -265,7 +276,7 @@ export async function cmdSplit(args: string[]): Promise<void> {
   );
 
   // Generate index
-  const index = generateIndex(accepted, coreTokens, lazyLoad);
+  const index = generateIndex(accepted, coreTokens, lazyLoad, filePath);
 
   // Generate lean CLAUDE.md
   const newClaudeMd = generateClaudeMd(

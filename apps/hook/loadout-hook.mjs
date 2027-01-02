@@ -5,7 +5,7 @@
 //   • Resolve ~/.ai-loadout/index.json (global) and <projectRoot>/.claude/loadout/index.json (project)
 //   • Walk up from payload.cwd (falling back to process.cwd()) for the project index,
 //     with AI_LOADOUT_PROJECT_INDEX=<path> taking precedence
-//   • Merge global and project layers (project wins on an id collision)
+//   • Merge global and project layers (global entries are protected from project overrides by default)
 //   • matchLoadout(prompt, merged) against the merged index
 //   • Exclude manual entries and session-start injected boards (metadata.loadout_inject === "session-start")
 //   • Emit AT MOST 5 entries in total, giving each layer a fair share (up to 3 per layer, then fill)

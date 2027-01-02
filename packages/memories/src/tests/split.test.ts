@@ -32,6 +32,7 @@ import {
   loadSplitRulesFile,
   parseSplitRules,
   normalizeSubindexFilename,
+  frontmatterHooks,
   SplitError,
   type Priority,
 } from "../index.js";
@@ -928,6 +929,56 @@ describe("Item 8: splitMemoryStore (--by <rules.json>) on a temp store of >= 80 
         1,
         "True cycle must still emit SUBINDEX_CYCLE",
       );
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("dc6f7f2b: splitMemoryStore parses each topic file only once and verifies in-memory without temp-dir cpSync", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "loadout-split-perf-"));
+    try {
+      const topicCount = 12;
+      const bullets: string[] = [];
+      for (let i = 1; i <= topicCount; i++) {
+        const f = `topic_${String(i).padStart(2, "0")}.md`;
+        writeFileSync(
+          join(tmp, f),
+          `---\nid: topic-${i}\nname: Topic ${i}\ndescription: Topic number ${i}\n---\n# Topic ${i}\n`,
+          "utf-8",
+        );
+        bullets.push(`- [Topic ${i}](${f}) — Topic number ${i}`);
+      }
+      // Drop unrelated binary/asset file in store to confirm no directory cloning touches it
+      writeFileSync(join(tmp, "unrelated-blob.bin"), Buffer.alloc(64 * 1024, 0x41));
+      const memPath = join(tmp, "MEMORY.md");
+      writeFileSync(memPath, ["# Memory", "", "## Topics", ...bullets, ""].join("\n"), "utf-8");
+
+      const origParse = frontmatterHooks.parseFrontmatter;
+      let parseCount = 0;
+      frontmatterHooks.parseFrontmatter = (raw: string) => {
+        parseCount++;
+        return origParse(raw);
+      };
+      try {
+        const res = splitMemoryStore(
+          memPath,
+          { rules: [{ subindex: "index-topics.md", section: "Topics" }] },
+          { dryRun: true },
+        );
+        assert.equal(res.beforeEntryCount, topicCount);
+        assert.equal(res.afterEntryCount, topicCount);
+        assert.equal(res.movedEntryCount, topicCount);
+        // Expected parses:
+        //   beforeAnalysis: 1 (MEMORY.md) + 12 (topic files) = 13
+        //   afterAnalysis (in-memory virtual): 1 (virtual MEMORY.md) + 1 (virtual index-topics.md) = 2
+        //   Total <= 15 (previously 4x topic reads = ~52 parses + full recursive cpSync!)
+        assert.ok(
+          parseCount <= topicCount + 4,
+          `Expected <= ${topicCount + 4} frontmatter parses (1 per topic + virtual index files), got ${parseCount}`,
+        );
+      } finally {
+        frontmatterHooks.parseFrontmatter = origParse;
+      }
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }

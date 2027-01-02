@@ -36,6 +36,8 @@ export {
   detectSubindex,
   classifySubindexFromMetadata,
   frontmatterHooks,
+  snapshotFileKey,
+  snapshotRefKey,
 } from "./analyze.js";
 export type { AnalyzeMemoryOptions } from "./analyze.js";
 
