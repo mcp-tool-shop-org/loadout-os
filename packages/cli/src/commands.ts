@@ -50,9 +50,12 @@ import {
   generateRuleFile,
   generateIndex as generateRulesIndex,
   generateClaudeMd,
+  resolveSplitProjectRoot,
+  mergeRetainedCoreSections,
   estimateTokens,
   loadSignals,
   type SplitProposal,
+  type RuleIndex,
 } from "@mcptoolshop/claude-rules";
 
 // kernel
@@ -574,20 +577,82 @@ export function rulesStats(args: string[]): void {
     fail(
       "MISSING_ARG",
       "A path to CLAUDE.md is required",
-      "Usage: loadout-os rules stats <CLAUDE.md> [--rules-dir <dir>]",
+      "Usage: loadout-os rules stats <CLAUDE.md> [--rules-dir <dir>] [--lazy]",
     );
   }
   const file = requireFile(pos[0], "CLAUDE.md");
-  const rulesDir = flag(args, "rules-dir") ?? ".claude/rules";
+  const lazy = hasFlag(args, "lazy");
+  const rulesDir = flag(args, "rules-dir") ?? (lazy ? ".claude/loadout" : ".claude/rules");
   const json = hasFlag(args, "json");
 
   const report = analyzeFile(file, rulesDir);
+  const projectRoot = resolveSplitProjectRoot(file);
+  const indexPath = resolve(projectRoot, rulesDir, "index.json");
+
+  let splitIndex: RuleIndex | null = null;
+  if (existsSync(indexPath)) {
+    try {
+      const parsed = JSON.parse(readFileSync(indexPath, "utf8")) as Partial<RuleIndex>;
+      if (parsed && Array.isArray(parsed.entries)) {
+        splitIndex = parsed as RuleIndex;
+      }
+    } catch {
+      // Malformed index falls back to monolithic analysis
+    }
+  }
+
+  if (splitIndex) {
+    let onDemandTokens = 0;
+    for (const entry of splitIndex.entries) {
+      const absRulePath = resolve(projectRoot, entry.path);
+      if (existsSync(absRulePath)) {
+        onDemandTokens += estimateTokens(readFileSync(absRulePath, "utf8"));
+      } else if (typeof entry.tokens_est === "number" && Number.isFinite(entry.tokens_est)) {
+        onDemandTokens += entry.tokens_est;
+      }
+    }
+    const alwaysLoadedTokens = report.totalTokens;
+    const totalTokens = alwaysLoadedTokens + onDemandTokens;
+    const savingsPct = totalTokens > 0 ? Math.round((onDemandTokens / totalTokens) * 100) : 0;
+
+    const stats = {
+      mode: "split" as const,
+      file: report.filePath,
+      rulesDir,
+      totalLines: report.totalLines,
+      totalTokens,
+      sections: report.sections.length,
+      coreSections: report.coreCandidate.length,
+      proposedExtractions: report.proposals.length,
+      splitRules: splitIndex.entries.length,
+      alwaysLoadedTokens,
+      onDemandTokens,
+      savingsPercent: savingsPct,
+    };
+
+    if (json) {
+      log(JSON.stringify(stats, null, 2));
+      return;
+    }
+
+    log(`\n${BOLD}Rules budget${RESET} for ${report.filePath} ${DIM}(split — ${rulesDir}/)${RESET}\n`);
+    log(`  Rule files:      ${stats.splitRules} on-demand`);
+    log(`  CLAUDE.md:       ${stats.totalLines} lines, ~${alwaysLoadedTokens} tokens always loaded`);
+    log(`  On-demand:       ~${onDemandTokens} tokens`);
+    log(`  Total:           ~${totalTokens} tokens`);
+    log(`  ${BOLD}Savings:         ${savingsPct}% per session${RESET}`);
+    log("");
+    return;
+  }
+
   const coreTokens = report.coreCandidate.reduce((s, c) => s + c.tokens_est, 0);
   const extractTokens = report.proposals.reduce((s, p) => s + p.section.tokens_est, 0);
   const savingsPct = report.totalTokens > 0 ? Math.round((extractTokens / report.totalTokens) * 100) : 0;
 
   const stats = {
+    mode: "monolithic" as const,
     file: report.filePath,
+    rulesDir,
     totalLines: report.totalLines,
     totalTokens: report.totalTokens,
     sections: report.sections.length,
@@ -612,14 +677,41 @@ export function rulesStats(args: string[]): void {
   log("");
 }
 
-function confirm(question: string): Promise<string> {
+function createConfirmer(): { ask: (question: string) => Promise<string>; close: () => void } {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
-  return new Promise((res) => {
-    rl.question(question, (answer) => {
-      rl.close();
-      res(answer.trim());
-    });
+  const pendingLines: string[] = [];
+  const waiters: Array<(line: string) => void> = [];
+  let closed = false;
+
+  rl.on("line", (line) => {
+    const waiter = waiters.shift();
+    if (waiter) {
+      waiter(line.trim());
+    } else {
+      pendingLines.push(line.trim());
+    }
   });
+  rl.on("close", () => {
+    closed = true;
+    while (waiters.length > 0) {
+      const waiter = waiters.shift()!;
+      waiter("");
+    }
+  });
+
+  return {
+    ask(question: string): Promise<string> {
+      process.stdout.write(question);
+      if (pendingLines.length > 0) return Promise.resolve(pendingLines.shift()!);
+      if (closed) return Promise.resolve("");
+      return new Promise((res) => {
+        waiters.push(res);
+      });
+    },
+    close() {
+      rl.close();
+    },
+  };
 }
 
 export async function rulesSplit(args: string[]): Promise<void> {
@@ -640,6 +732,7 @@ async function runSplit(args: string[]): Promise<void> {
 
   info(`Analyzing ${CYAN}${filePath}${RESET}`);
   const report = analyzeFile(filePath, rulesDir, signals);
+  const claudeProposals = new Set(report.proposals);
 
   if (hasFlag(args, "memory")) {
     const memoryPath = resolveMemoryMd();
@@ -663,38 +756,45 @@ async function runSplit(args: string[]): Promise<void> {
   log("");
 
   const accepted: SplitProposal[] = [];
-  for (let i = 0; i < report.proposals.length; i++) {
-    const p = report.proposals[i];
-    log(`${BOLD}${i + 1}/${report.proposals.length}. "${p.section.heading}"${RESET}`);
-    log(`  ${DIM}Lines ${p.section.startLine + 1}-${p.section.endLine} (${p.section.lines} lines, ~${p.section.tokens_est} tokens)${RESET}`);
-    log(`  → ${CYAN}${p.suggestedPath}${RESET}`);
-    log(`  keywords: [${p.suggestedKeywords.join(", ")}]`);
-    if (p.suggestedPatterns.length > 0) log(`  patterns: [${p.suggestedPatterns.join(", ")}]`);
-    log(`  priority: ${p.suggestedPriority}`);
-    log(`  summary: ${p.suggestedSummary}`);
-    log("");
-
-    if (dryRun) {
-      info("(dry run — would extract)");
-      accepted.push(p);
+  const declined: SplitProposal[] = [];
+  const confirmer = !dryRun && !yesMode ? createConfirmer() : null;
+  try {
+    for (let i = 0; i < report.proposals.length; i++) {
+      const p = report.proposals[i];
+      log(`${BOLD}${i + 1}/${report.proposals.length}. "${p.section.heading}"${RESET}`);
+      log(`  ${DIM}Lines ${p.section.startLine + 1}-${p.section.endLine} (${p.section.lines} lines, ~${p.section.tokens_est} tokens)${RESET}`);
+      log(`  → ${CYAN}${p.suggestedPath}${RESET}`);
+      log(`  keywords: [${p.suggestedKeywords.join(", ")}]`);
+      if (p.suggestedPatterns.length > 0) log(`  patterns: [${p.suggestedPatterns.join(", ")}]`);
+      log(`  priority: ${p.suggestedPriority}`);
+      log(`  summary: ${p.suggestedSummary}`);
       log("");
-      continue;
-    }
-    if (yesMode) {
-      accepted.push(p);
-      ok(`Accepted "${p.section.heading}"`);
-      log("");
-      continue;
-    }
 
-    const answer = (await confirm(`  Extract? [${GREEN}Y${RESET}/n/skip] `)).toLowerCase();
-    if (answer === "n" || answer === "skip") {
-      warn(`Skipped "${p.section.heading}"`);
-    } else {
-      accepted.push(p);
-      ok(`Accepted "${p.section.heading}"`);
+      if (dryRun) {
+        info("(dry run — would extract)");
+        accepted.push(p);
+        log("");
+        continue;
+      }
+      if (yesMode) {
+        accepted.push(p);
+        ok(`Accepted "${p.section.heading}"`);
+        log("");
+        continue;
+      }
+
+      const answer = (await confirmer!.ask(`  Extract? [${GREEN}Y${RESET}/n/skip] `)).toLowerCase();
+      if (answer === "n" || answer === "skip") {
+        if (claudeProposals.has(p)) declined.push(p);
+        warn(`Skipped "${p.section.heading}"`);
+      } else {
+        accepted.push(p);
+        ok(`Accepted "${p.section.heading}"`);
+      }
+      log("");
     }
-    log("");
+  } finally {
+    confirmer?.close();
   }
 
   if (accepted.length === 0) {
@@ -702,9 +802,10 @@ async function runSplit(args: string[]): Promise<void> {
     return;
   }
 
-  const coreTokens = report.coreCandidate.reduce((sum, s) => sum + s.tokens_est, 0);
+  const retainedCore = mergeRetainedCoreSections(report.coreCandidate, declined);
+  const coreTokens = retainedCore.reduce((sum, s) => sum + s.tokens_est, 0);
   const index = generateRulesIndex(accepted, coreTokens, lazyLoad, filePath);
-  const newClaudeMd = generateClaudeMd(report.coreCandidate, accepted, index, rulesDir, lazyLoad);
+  const newClaudeMd = generateClaudeMd(retainedCore, accepted, index, rulesDir, lazyLoad);
 
   if (dryRun) {
     log(`${BOLD}Dry run complete.${RESET} Would generate:`);
@@ -726,10 +827,11 @@ async function runSplit(args: string[]): Promise<void> {
   }
 
   // ── Atomic write phase (staged → backup → copy) ──────────────
-  const absRulesDir = resolve(dirname(filePath), "..", rulesDir);
+  const projectRoot = resolveSplitProjectRoot(filePath);
+  const absRulesDir = resolve(projectRoot, rulesDir);
   const writes: { dest: string; content: string }[] = [];
   for (const p of accepted) {
-    writes.push({ dest: resolve(dirname(filePath), "..", p.suggestedPath), content: generateRuleFile(p) });
+    writes.push({ dest: resolve(projectRoot, p.suggestedPath), content: generateRuleFile(p) });
   }
   writes.push({ dest: resolve(absRulesDir, "index.json"), content: JSON.stringify(index, null, 2) + "\n" });
   writes.push({ dest: filePath, content: newClaudeMd });

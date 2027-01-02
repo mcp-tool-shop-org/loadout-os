@@ -1,6 +1,13 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { generateRuleFile, generateIndex, generateClaudeMd } from "../split.js";
+import {
+  generateRuleFile,
+  generateIndex,
+  generateClaudeMd,
+  resolveSplitProjectRoot,
+  mergeRetainedCoreSections,
+} from "../split.js";
+import { resolve, join } from "node:path";
 import { parseFrontmatter } from "../parser.js";
 import { DEFAULT_TRIGGERS } from "../types.js";
 import type { Section, SplitProposal } from "../types.js";
@@ -243,5 +250,32 @@ describe("generateClaudeMd with lazyLoad", () => {
 
     assert.ok(output.includes("`.claude/loadout/`"));
     assert.ok(output.includes("`.claude/loadout/index.json`"));
+  });
+});
+
+// ── Path resolution & declined-section retention (8fae5eeb) ──
+describe("resolveSplitProjectRoot and mergeRetainedCoreSections (8fae5eeb)", () => {
+  it("keeps root CLAUDE.md inside the repo and strips .claude/ when nested", () => {
+    const repo = resolve("/tmp/example-repo");
+    assert.equal(resolveSplitProjectRoot(join(repo, "CLAUDE.md")), repo);
+    assert.equal(resolveSplitProjectRoot(join(repo, ".claude", "CLAUDE.md")), repo);
+  });
+
+  it("merges declined proposals back into core sections in original startLine order", () => {
+    const preamble: Section = { ...makeSection("(preamble)", "# Project"), startLine: 0, endLine: 2 };
+    const keptRole: Section = { ...makeSection("Role", "## Role\nKeep."), startLine: 3, endLine: 5 };
+    const declinedMid: Section = { ...makeSection("Security", "## Security\nDeclined."), startLine: 6, endLine: 25 };
+    const keptFooter: Section = { ...makeSection("Footer", "## Footer\nEnd."), startLine: 40, endLine: 42 };
+
+    const merged = mergeRetainedCoreSections(
+      [preamble, keptRole, keptFooter],
+      [makeProposal({ section: declinedMid })],
+    );
+
+    assert.deepEqual(
+      merged.map((s) => s.heading),
+      ["(preamble)", "Role", "Security", "Footer"],
+    );
+    assert.equal(mergeRetainedCoreSections([preamble], []).length, 1);
   });
 });

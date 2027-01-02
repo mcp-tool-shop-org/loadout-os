@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, writeFileSync, mkdirSync, existsSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { positionalArgs, flagValue } from "../console.js";
 
@@ -325,6 +325,79 @@ describe("stats command schema validation and output (84a5ac94)", () => {
       assert.ok(stderr.includes("INVALID_INDEX"), `expected INVALID_INDEX for ${payload}, got:\n${stderr}`);
       assert.ok(stderr.includes("claude-rules validate"), `expected validate hint, got:\n${stderr}`);
       assert.ok(!stderr.includes("RUNTIME_FATAL"), `unexpected RUNTIME_FATAL for ${payload}:\n${stderr}`);
+    }
+  });
+});
+
+describe("split root CLAUDE.md containment and declined-section retention (8fae5eeb)", () => {
+  it("writes split rule files inside the repo (not parent dir) when splitting a root CLAUDE.md", () => {
+    const outer = mkdtempSync(join(tmpdir(), "rules-split-root-"));
+    try {
+      const repo = join(outer, "my-repo");
+      mkdirSync(repo, { recursive: true });
+      const claudeMd = join(repo, "CLAUDE.md");
+      writeFileSync(
+        claudeMd,
+        [
+          "# My Repo",
+          "",
+          "## Role",
+          "Short inline core section.",
+          "",
+          "## GitHub Actions Rules",
+          "CI minutes are finite. Every workflow must be paths-gated.",
+          ...Array.from({ length: 18 }, (_, i) => `Detail rule line ${i + 1} for workflow budgets.`),
+        ].join("\n"),
+        "utf8",
+      );
+
+      execFileSync(process.execPath, [CLI, "split", "--yes", claudeMd], {
+        encoding: "utf8",
+        timeout: 5000,
+        cwd: repo,
+      });
+
+      assert.equal(existsSync(join(repo, ".claude", "rules", "index.json")), true);
+      assert.equal(existsSync(join(outer, ".claude")), false, "must never write outside the repo");
+    } finally {
+      rmSync(outer, { recursive: true, force: true });
+    }
+  });
+
+  it("retains declined sections in rewritten CLAUDE.md during interactive split", () => {
+    const repo = mkdtempSync(join(tmpdir(), "rules-split-interactive-"));
+    try {
+      const claudeMd = join(repo, "CLAUDE.md");
+      writeFileSync(
+        claudeMd,
+        [
+          "# Project",
+          "",
+          "## GitHub Actions Rules",
+          "CI minutes are finite. Every workflow must be paths-gated.",
+          ...Array.from({ length: 18 }, (_, i) => `CI rule detail ${i + 1}.`),
+          "",
+          "## Security Boundaries",
+          "KEEP_DECLINED_SENTINEL: Never log credentials or tokens.",
+          ...Array.from({ length: 18 }, (_, i) => `Security boundary line ${i + 1}.`),
+        ].join("\n"),
+        "utf8",
+      );
+
+      execFileSync(process.execPath, [CLI, "split", claudeMd], {
+        encoding: "utf8",
+        timeout: 5000,
+        cwd: repo,
+        input: "y\nn\n",
+      });
+
+      const rewritten = readFileSync(claudeMd, "utf8");
+      assert.ok(rewritten.includes("## Security Boundaries"), "declined heading must stay in CLAUDE.md");
+      assert.ok(rewritten.includes("KEEP_DECLINED_SENTINEL"), "declined content must stay in CLAUDE.md");
+      assert.ok(rewritten.includes("## Rules Index"), "accepted section index must be written");
+      assert.equal(existsSync(join(repo, ".claude", "rules", "index.json")), true);
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
     }
   });
 });

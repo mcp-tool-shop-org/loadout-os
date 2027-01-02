@@ -8,10 +8,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { writeFileSync, existsSync } from "node:fs";
+import { writeFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-import { rulesSplit } from "../commands.js";
+import { rulesSplit, rulesStats } from "../commands.js";
 import { dispatch } from "../cli.js";
 import { dispatchAsync } from "../bin.js";
 import { CliError } from "../console.js";
@@ -107,6 +107,94 @@ test("47dd8d42: rulesSplit and dispatchAsync propagate structured CliError code 
       assert.match(res.stderr, /\[FILE_NOT_FOUND\]/);
       assert.match(res.stderr, /Provide a path to your CLAUDE\.md/);
       assert.doesNotMatch(res.stderr, /UnhandledPromiseRejection|RULES_SPLIT_FAILED/);
+    }
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test("8fae5eeb: rulesSplit on root CLAUDE.md writes inside the repo and rulesStats reads split + --lazy indexes", async () => {
+  const sb = makeSandbox();
+  try {
+    const outer = join(sb.dir, "isolated-parent");
+    const repo = join(outer, "child-repo");
+    mkdirSync(repo, { recursive: true });
+    const claudeMd = join(repo, "CLAUDE.md");
+    const githubBlock = Array.from({ length: 20 }, (_, i) =>
+      `Rule line ${i + 1}: CI minutes are finite — paths-gate every workflow and cap matrices.`,
+    ).join("\n");
+    writeFileSync(
+      claudeMd,
+      `# Project\n\n## Role\nShort inline rule.\n\n## GitHub Actions Rules\n${githubBlock}\n`,
+      "utf-8",
+    );
+
+    const origLog = console.log;
+    console.log = () => {};
+    try {
+      await rulesSplit([claudeMd, "--yes", "--lazy"]);
+    } finally {
+      console.log = origLog;
+    }
+
+    assert.equal(existsSync(join(repo, ".claude", "loadout", "index.json")), true);
+    assert.equal(
+      existsSync(join(outer, ".claude")),
+      false,
+      "splitting root CLAUDE.md must never write to parent directory",
+    );
+
+    const statsOut = captureLog(() => {
+      rulesStats([claudeMd, "--lazy", "--json"]);
+    });
+    const parsed = JSON.parse(statsOut) as {
+      mode: string;
+      splitRules: number;
+      onDemandTokens: number;
+      savingsPercent: number;
+    };
+    assert.equal(parsed.mode, "split");
+    assert.ok(parsed.splitRules >= 1);
+    assert.ok(parsed.onDemandTokens > 0);
+    assert.ok(parsed.savingsPercent > 0);
+
+    // Human-readable post-split stats also reports on-demand savings
+    const textOut = captureLog(() => {
+      rulesStats([claudeMd, "--lazy"]);
+    });
+    assert.match(textOut, /split — \.claude\/loadout\//);
+    assert.match(textOut, /Savings:\s+[1-9]\d*%/);
+
+    // Interactive split via bundled CLI retains declined sections inside CLAUDE.md
+    if (existsSync(BUNDLED_BIN)) {
+      const repo2 = join(outer, "interactive-repo");
+      mkdirSync(repo2, { recursive: true });
+      const claudeMd2 = join(repo2, "CLAUDE.md");
+      writeFileSync(
+        claudeMd2,
+        [
+          "# Interactive Project",
+          "",
+          "## GitHub Actions Rules",
+          githubBlock,
+          "",
+          "## Security Policy",
+          "RETAIN_ME_INTERACTIVE_DECLINE",
+          ...Array.from({ length: 18 }, (_, i) => `Security policy detail ${i + 1}.`),
+        ].join("\n"),
+        "utf-8",
+      );
+      const res = spawnSync(process.execPath, [BUNDLED_BIN, "rules", "split", claudeMd2], {
+        cwd: repo2,
+        encoding: "utf-8",
+        input: "y\nn\n",
+      });
+      assert.equal(res.status, 0, `expected exit 0, got ${res.status}: ${res.stderr}`);
+      const rewritten = readFileSync(claudeMd2, "utf-8");
+      assert.ok(rewritten.includes("## Security Policy"));
+      assert.ok(rewritten.includes("RETAIN_ME_INTERACTIVE_DECLINE"));
+      assert.equal(existsSync(join(repo2, ".claude", "rules", "index.json")), true);
+      assert.equal(existsSync(join(outer, ".claude")), false);
     }
   } finally {
     sb.cleanup();
