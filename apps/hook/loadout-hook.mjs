@@ -94,11 +94,30 @@ function sanitizeField(s) {
 
 function canonicalPath(p) {
   const abs = resolve(p);
-  if (!existsSync(abs)) return abs;
-  try {
-    return realpathSync(abs);
-  } catch {
-    return abs;
+  if (existsSync(abs)) {
+    try {
+      return realpathSync(abs);
+    } catch {
+      return abs;
+    }
+  }
+  // Walk up to the nearest existing ancestor so symlinks in parent directories
+  // are resolved even when the leaf file does not exist yet (0ef78bf3).
+  const tail = [];
+  let cur = abs;
+  while (true) {
+    const parent = dirname(cur);
+    if (parent === cur) return abs;
+    tail.unshift(cur.slice(parent.length).replace(/^[/\\]+/, ''));
+    cur = parent;
+    if (existsSync(cur)) {
+      try {
+        const realBase = realpathSync(cur);
+        return resolve(realBase, ...tail);
+      } catch {
+        return abs;
+      }
+    }
   }
 }
 
@@ -185,24 +204,27 @@ function resolveTrustedProjectStores(projectRoot) {
   }
 }
 
+function isOutsideRelativePath(rel) {
+  if (!rel || rel === '.') return true;
+  if (isAbsolute(rel)) return true;
+  return rel === '..' || rel.startsWith('../') || rel.startsWith('..\\');
+}
+
 function checkContainment(targetPath, rootDir) {
-  const rel = relative(rootDir, targetPath);
-  if (!rel || rel === '.' || rel.startsWith('..') || isAbsolute(rel)) {
+  // Canonicalize BOTH rootDir and targetPath (including existing parent
+  // directories for missing targets) BEFORE computing relative containment,
+  // and check path-segment `..` rather than prefix `startsWith('..')` so
+  // dot-dot-prefixed filenames like `..notes.md` stay allowed (0ef78bf3).
+  const realRoot = canonicalPath(rootDir);
+  const realTarget = canonicalPath(targetPath);
+  const normRoot = process.platform === 'win32' ? realRoot.toLowerCase() : realRoot;
+  const normTarget = process.platform === 'win32' ? realTarget.toLowerCase() : realTarget;
+  const checkRel = relative(normRoot, normTarget);
+  if (isOutsideRelativePath(checkRel)) {
     return { inside: false, rel: '' };
   }
-  if (existsSync(targetPath)) {
-    try {
-      const realTarget = realpathSync(targetPath);
-      const realRel = relative(rootDir, realTarget);
-      if (!realRel || realRel === '.' || realRel.startsWith('..') || isAbsolute(realRel)) {
-        return { inside: false, rel: '' };
-      }
-      return { inside: true, rel: realRel.replace(/\\/g, '/') };
-    } catch {
-      return { inside: false, rel: '' };
-    }
-  }
-  return { inside: true, rel: rel.replace(/\\/g, '/') };
+  const displayRel = relative(realRoot, realTarget).replace(/\\/g, '/');
+  return { inside: true, rel: displayRel };
 }
 
 function validateProjectPath(rawPath, projectRoot, trustedStoreRoots) {
