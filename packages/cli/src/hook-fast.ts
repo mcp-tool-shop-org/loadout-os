@@ -629,7 +629,8 @@ function listIndexBackupCandidates(indexPath: string): string[] {
  * trailing slashes stripped).
  */
 function normalizeProfilePrefix(rawPath: string): string {
-  const norm = normalizeHookPath(rawPath).replace(/\/+$/, "");
+  let norm = normalizeHookPath(rawPath);
+  while (norm.endsWith("/")) norm = norm.slice(0, -1);
   return norm.toLowerCase();
 }
 
